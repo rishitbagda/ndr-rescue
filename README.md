@@ -18,6 +18,7 @@ model output can book a Sunday, accept a truncated pincode or promise a refund.
     app/policy.py     the hard rules: STOP, abuse, money, dates, pincode
     app/extract.py    the only file that calls a model
     app/reply.py      every customer-facing string
+    app/flow.py       drives one conversation, from NDR row to outcome
     app/tms.py        the delivery-system client: retry, idempotency, pagination
     app/store.py      SQLite: conversations, writes, saved idempotency keys
     app/main.py       HTTP routes
@@ -37,7 +38,34 @@ five minutes. Everything else is plumbing around them.
     pip install -r requirements.txt
     pytest -q
 
-No network, no database, no API key needed.
+No network, no database, no API key needed. 39 tests, under a second.
+
+## Scoring it
+
+    python eval/run.py --extractor rules    # no model, keyword baseline
+    python eval/run.py --extractor live     # the real model
+
+Replays all 300 labelled conversations through the real state machine, guards,
+validation and write path against a recording TMS, then prints exact-outcome
+accuracy, a confusion table, and every failure with the turns that caused it.
+
+The keyword baseline scores 73.0% (219/300) and every one of its 81 failures is
+a Devanagari or Tamil message it cannot read. That is the floor the model has to
+beat, measured rather than assumed.
+
+## Running it
+
+    cp .env.example .env        # fill in TMS_API_KEY and LLM_API_KEY
+    uvicorn app.main:app --reload
+
+The two endpoints the evaluator calls:
+
+    POST /api/eval/conversations          {"awb": "...", "tms_api_key": "..."}
+    POST /api/eval/conversations/{id}/messages   {"text": "..."}
+
+The TMS key comes from the request and is held in memory only: it is never
+written to the database or to a log line, because the brief makes that a legal
+requirement.
 
 ## The five things that may be written
 
