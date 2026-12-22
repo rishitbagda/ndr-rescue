@@ -49,9 +49,14 @@ Replays all 300 labelled conversations through the real state machine, guards,
 validation and write path against a recording TMS, then prints exact-outcome
 accuracy, a confusion table, and every failure with the turns that caused it.
 
-The keyword baseline scores 73.0% (219/300) and every one of its 81 failures is
-a Devanagari or Tamil message it cannot read. That is the floor the model has to
-beat, measured rather than assumed.
+The keyword baseline scores 89.0% (267/300) with no model at all. What is left
+is 12 prepaid cases, 9 refusals, and 12 off-topic turns, which is the part the
+model is actually for.
+
+That number was 73.0% before a code review found that the confirmation matcher
+was tearing Devanagari words in half, so every Hindi and Tamil "yes" was being
+dropped and handed to a human. The model was never the bottleneck for those 33
+conversations; a tokeniser was.
 
 ## Running it
 
