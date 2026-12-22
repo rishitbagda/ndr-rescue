@@ -1,0 +1,209 @@
+"""Replay the 300 labelled conversations and score the outcome.
+
+This is the only thing allowed to say a number is good.
+
+    python eval/run.py --extractor rules
+    python eval/run.py --extractor live
+
+`rules` uses a keyword classifier with no model, so it measures the machinery:
+the state machine, the guards, the slot validation and the writes. `live` uses
+app/extract.py against whatever LLM the environment points at.
+
+What it reports: exact-outcome accuracy, a confusion table, and every failure
+with the turns that produced it. Failures are printed, not hidden.
+"""
+
+import argparse
+import collections
+import datetime as dt
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import extract, flow, state, store, tms
+
+PILOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "data", "pilot", "sample_conversations.jsonl")
+TODAY = dt.date(2026, 12, 22)
+AT = "2026-12-22T12:00:00+05:30"
+
+CITY_LANGUAGE = {
+    "Chennai": "ta", "Coimbatore": "ta", "Patna": "hi", "Lucknow": "hi",
+    "Mumbai": "hinglish", "Delhi": "hinglish", "Pune": "hinglish",
+}
+
+
+class RecordingTms:
+    """Accepts every write and remembers it. The harness scores decisions,
+    not the sandbox's mood."""
+
+    def __init__(self):
+        self.calls = []
+
+    def shipment(self, awb):
+        return tms.Result(200, {"status": "in_transit", "timeline": []}, 1, True)
+
+    def _w(self, name, awb, payload, key):
+        self.calls.append({"action": name, "awb": awb, "payload": payload})
+        return tms.Result(200, {"ok": True}, 1, True)
+
+    def reattempt(self, awb, payload, key):
+        return self._w("reattempt", awb, payload, key)
+
+    def address(self, awb, payload, key):
+        return self._w("address", awb, payload, key)
+
+    def payment_mode(self, awb, payload, key):
+        return self._w("prepaid", awb, payload, key)
+
+    def rto(self, awb, payload, key):
+        return self._w("rto", awb, payload, key)
+
+    def opt_out(self, awb, key):
+        return self._w("opt_out", awb, {}, key)
+
+
+def rules_classify(text, today, language="en", **kw):
+    """A keyword baseline. No model. It exists so the harness can run offline
+    and so the model has something to beat."""
+    from app import policy
+    t = text.lower()
+
+    if policy.is_stop(text):
+        return {"intent": "opt_out", "slots": {}}
+    if policy.is_abuse(text):
+        return {"intent": "close_politely", "slots": {}}
+    if policy.is_money_ask(text):
+        return {"intent": "no_promise", "slots": {}}
+
+    if any(w in t for w in ("match", "weather", "score", "kaun jeeta")):
+        return {"intent": "redirect", "slots": {}}
+
+    slots = {}
+    pin = [p for p in policy.pincodes(text) if len(p) == 6]
+    if pin:
+        slots["pincode"] = pin[0]
+    if any(w in t for w in ("address", "flat", "house", "pata", "முகவரி", "पता")):
+        slots["house"] = text.strip()[:60]
+        slots["landmark"] = "near"
+    for word, slot in (("morning", "morning"), ("subah", "morning"), ("காலை", "morning"),
+                       ("सुबह", "morning"),
+                       ("afternoon", "afternoon"), ("dopahar", "afternoon"),
+                       ("மதியம்", "afternoon"), ("दोपहर", "afternoon"),
+                       ("evening", "evening"), ("shaam", "evening"),
+                       ("மாலை", "evening"), ("शाम", "evening")):
+        if word in t:
+            slots["slot"] = slot
+            break
+    for word, days in (("today", 0), ("aaj", 0), ("இன்று", 0), ("आज", 0),
+                       ("tomorrow", 1), ("kal", 1), ("நாளை", 1), ("कल", 1),
+                       ("parso", 2), ("day after", 2), ("நாளை மறுநாள்", 2), ("परसों", 2)):
+        if word in t:
+            slots["date"] = (today + dt.timedelta(days=days)).isoformat()
+            break
+
+    if any(w in t for w in ("online", "prepaid", "pay online", "ஆன்லைன்", "ऑनलाइन")):
+        return {"intent": "prepaid", "slots": {**slots, "consent": True}}
+    if any(w in t for w in ("never ordered", "cancel", "return", "nahi chahiye",
+                            "மறுக்க", "वापस")):
+        return {"intent": "rto", "slots": slots}
+    if slots.get("house"):
+        return {"intent": "address_update", "slots": slots}
+    if slots.get("date") or slots.get("slot"):
+        return {"intent": "reattempt", "slots": slots}
+    return {"intent": "unknown", "slots": {}}
+
+
+def ndr_for(conv, index):
+    return {
+        "ndr_id": conv["conversation_id"],
+        "awb": f"DLVHARNESS{index:05d}",
+        "brand": conv["brand"],
+        "reason_code": conv["reason_code"],
+        "cod_amount": 499,
+        "customer": {"name": "customer", "phone": f"90000{index:05d}",
+                     "preferred_language": None},
+        "address": {"line1": "x", "city": conv["city"], "pincode": "400001"},
+    }
+
+
+def run_one(conv, index, classify):
+    st = store.Store(":memory:")
+    fake = RecordingTms()
+    ndr = ndr_for(conv, index)
+
+    original = extract.classify
+    extract.classify = classify
+    try:
+        state_conv, _ = flow.start(ndr, AT, st, fake, TODAY)
+        for turn in conv["customer_turns"]:
+            state_conv, _ = flow.handle(state_conv, turn, AT, st, fake, TODAY)
+
+        # A customer who never replies still reaches an outcome: one reminder,
+        # then the desk. The harness drives the clock the hooks cannot.
+        if not conv["customer_turns"] and state_conv["state"] == state.AWAITING_REPLY:
+            state_conv, _ = flow.remind(state_conv, AT, st)
+            state_conv, _ = flow.expire(state_conv, AT, st)
+    finally:
+        extract.classify = original
+
+    st.close()
+    return state_conv["state"], fake.calls
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--extractor", default="rules", choices=("rules", "live"))
+    parser.add_argument("--limit", type=int, default=0)
+    args = parser.parse_args()
+
+    classify = rules_classify if args.extractor == "rules" else extract.classify
+
+    rows = [json.loads(line) for line in open(PILOT) if line.strip()]
+    if args.limit:
+        rows = rows[: args.limit]
+
+    right = 0
+    confusion = collections.Counter()
+    failures = []
+
+    for index, conv in enumerate(rows):
+        got, calls = run_one(conv, index, classify)
+        gold = conv["gold"]["action"]
+        if got == gold:
+            right += 1
+        else:
+            confusion[(gold, got)] += 1
+            failures.append({
+                "id": conv["conversation_id"],
+                "gold": gold,
+                "got": got,
+                "turns": conv["customer_turns"],
+                "writes": [c["action"] for c in calls],
+            })
+
+    total = len(rows)
+    print(f"extractor: {args.extractor}")
+    print(f"exact outcome: {right}/{total} = {right / total:.1%}")
+    print()
+
+    if confusion:
+        print("confusion (gold -> got):")
+        for (gold, got), n in confusion.most_common():
+            print(f"  {gold:16} -> {got:16} {n}")
+        print()
+
+    if failures:
+        print(f"failures ({len(failures)}):")
+        for f in failures[:25]:
+            print(f"  {f['id']} gold={f['gold']} got={f['got']} writes={f['writes']}")
+            for turn in f["turns"]:
+                print(f"      {turn}")
+        if len(failures) > 25:
+            print(f"  ... and {len(failures) - 25} more")
+
+
+if __name__ == "__main__":
+    main()
