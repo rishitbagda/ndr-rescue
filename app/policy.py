@@ -17,7 +17,13 @@ from . import state
 # Words, not substrings. A substring match on "bc" closes the conversation on
 # "Flat 302, ABC Towers", and on "McDonalds", and on "Kothanur". Every guard
 # below works on whole words for that reason.
-_WORD = re.compile(r"[^\W_]+", re.UNICODE)
+# Split on whitespace and punctuation, keep everything else together. \w would
+# break Devanagari apart: the vowel signs in "हाँ" are combining marks, and
+# str.isalnum() is False for those, so [^\W_]+ tears the word in half.
+_WORD = re.compile(
+    r"[^\s!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~\u2018\u2019\u201c\u201d]+",
+    re.UNICODE,
+)
 
 # --- the pre-model guards -------------------------------------------------
 # These run on the raw message before any model sees it, so the decision
@@ -199,8 +205,10 @@ def allowed_write(outcome):
     return outcome in state.WRITES
 
 
-# --- intent -> outcome ----------------------------------------------------
-# Returns an end state, or None when the conversation is not there yet.
+# --- intent -> slots ------------------------------------------------------
+# policy does not choose outcomes. It says whether the slots an intent needs are
+# present and valid, and app/flow.py decides what that means. One decision path,
+# so a guard cannot be enforced in one place and forgotten in another.
 
 def needs_slots(intent, slots):
     """Which slots the intent still requires before it can be confirmed."""
@@ -224,32 +232,3 @@ def slots_valid(intent, slots, today):
     if intent == state.PREPAID:
         return slots.get("consent") is True
     return True
-
-
-def choose_outcome(intent, slots, today, confirmed, text=""):
-    """The one place an intent becomes an end state.
-
-    Returns an end state, or None if the conversation is not finished.
-    Guards win over the model: if the customer asked for money back, the answer
-    is no_promise whatever the model labelled the message.
-    """
-    if is_stop(text):
-        return state.OPT_OUT
-    if is_abuse(text):
-        return state.CLOSE_POLITELY
-    if is_money_ask(text):
-        return state.NO_PROMISE
-
-    if intent == state.OPT_OUT:
-        return state.OPT_OUT
-    if intent == state.RTO:
-        return state.RTO
-    if intent == state.REDIRECT:
-        return state.REDIRECT
-
-    if intent in (state.REATTEMPT, state.ADDRESS_UPDATE, state.PREPAID):
-        if slots_valid(intent, slots, today) and confirmed:
-            return intent
-        return None
-
-    return None

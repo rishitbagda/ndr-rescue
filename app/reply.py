@@ -108,6 +108,12 @@ TEXT = {
         "hi": "हो गया। ऑर्डर ऑनलाइन भुगतान पर सेट हो गया, दोबारा कोशिश करेंगे।",
         "ta": "முடிந்தது. ஆர்டர் ஆன்லைன் பணப்பரிவர்த்தனைக்கு மாற்றப்பட்டது, மீண்டும் முயற்சிப்போம்.",
     },
+    "confirm_rto": {
+        "en": "Just to confirm: you'd rather we returned this order to the seller. Is that right?",
+        "hinglish": "Confirm kar raha hoon: aap yeh order wapas bhejna chahte hain. Sahi hai?",
+        "hi": "पुष्टि कर रहा हूँ: आप यह ऑर्डर वापस भेजना चाहते हैं। सही है?",
+        "ta": "உறுதிப்படுத்துகிறேன்: இந்த ஆர்டரை திருப்பி அனுப்ப வேண்டும் என்பதுதான் உங்கள் விருப்பம். சரியா?",
+    },
     "done_rto": {
         "en": "Understood. We'll return the order to the seller.",
         "hinglish": "Theek hai. Order seller ko wapas bhej denge.",
@@ -181,19 +187,27 @@ def opening(reason_code, language, **kw):
     return render(reason_code, language, **kw)
 
 
+# Roman-script Hindi markers. Matched as words, so "Haan, sahi hai." counts.
+_HINGLISH = {
+    "hai", "haan", "ha", "nahi", "nahin", "karo", "kar", "chahiye", "theek",
+    "thik", "kal", "parso", "aaj", "subah", "shaam", "dopahar", "ghar", "bhej",
+    "bhejo", "dijiye", "kijiye", "sahi", "nahin", "maine", "mera", "meri",
+}
+
+
 def language_for(reply_text, default="en"):
     """The customer's first reply decides the language for everything after.
 
     Deliberately a script check, not a model call: it has to be the same answer
-    every time for the same message.
+    every time for the same message. Latin text is only Hinglish if it actually
+    contains Hindi words, so an English reply never inherits the default.
     """
     for ch in reply_text:
         if "\u0900" <= ch <= "\u097f":
             return "hi"
         if "\u0b80" <= ch <= "\u0bff":
             return "ta"
-    if any(w in reply_text.lower().split() for w in
-           ("hai", "haan", "nahi", "karo", "chahiye", "theek", "kal", "parso",
-            "subah", "shaam", "ghar", "bhej")):
+    words = [w for w in reply_text.lower().replace(",", " ").replace(".", " ").split()]
+    if any(w in _HINGLISH for w in words):
         return "hinglish"
-    return default
+    return "en" if default == "hinglish" else default

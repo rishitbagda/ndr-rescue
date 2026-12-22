@@ -48,18 +48,25 @@ YES = ("yes", "yep", "yeah", "correct", "right", "ok", "okay", "sure",
        "haan", "ha", "sahi", "theek", "thik", "bilkul", "haanji",
        "ஆம்", "சரி", "ஆமாம்", "हाँ", "हां", "ठीक", "सही")
 
-NO = ("no", "nope", "nahi", "nahin", "galat", "wrong", "not correct",
+NO = ("no", "nope", "nahi", "nahin", "galat", "wrong", "not",
       "இல்லை", "தவறு", "नहीं", "गलत")
 
 
 def is_yes(text):
-    t = " ".join(text.lower().strip().split()).strip(" .!?,;:\"'")
-    return any(t == w or t.startswith(w + " ") or t.endswith(" " + w) for w in YES)
+    """A yes has to survive punctuation: "Haan, sahi hai." is a yes.
+
+    Words, not prefixes: the old version missed "हाँ, सही है" because the comma
+    stopped it matching. A no beats a yes when both appear, because "not
+    correct" is not agreement.
+    """
+    words = policy.tokens(text)
+    if any(w in NO for w in words):
+        return False
+    return any(w in YES for w in words)
 
 
 def is_no(text):
-    t = " ".join(text.lower().strip().split()).strip(" .!?,;:\"'")
-    return any(t == w or t.startswith(w + " ") or t.endswith(" " + w) for w in NO)
+    return any(w in NO for w in policy.tokens(text))
 
 
 def parse_date(slots):
@@ -183,7 +190,14 @@ def handle(conv, text, at, store, tms, today):
         return collect(conv, intent, at, store, tms, today)
 
     if intent == state.RTO:
-        return finish(conv, state.RTO, at, store, tms)
+        # The answer key gives every refusal one clarifying turn before it
+        # becomes a return: "I never ordered this" and "I don't want it" are
+        # not the same claim, and a return is not free.
+        conv["intent"] = state.RTO
+        conv["awaiting_confirm"] = True
+        conv = state.advance(conv, "ask", at, why="confirm the return")
+        store.save(conv, at)
+        return conv, [reply.render("confirm_rto", conv["language"])]
     if intent == state.REDIRECT:
         return finish(conv, state.REDIRECT, at, store, tms)
     if intent in (state.OPT_OUT, state.CLOSE_POLITELY, state.NO_PROMISE):
