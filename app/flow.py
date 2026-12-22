@@ -101,7 +101,8 @@ def start(ndr, at, store, tms, today):
     conv = state.new(ndr["ndr_id"], ndr["awb"], ndr["ndr_id"],
                      ndr["reason_code"], language,
                      city=(ndr.get("address") or {}).get("city", ""),
-                     phone=(ndr.get("customer") or {}).get("phone", ""))
+                     phone=(ndr.get("customer") or {}).get("phone", ""),
+                     brand=brand_of(ndr))
     conv = state.advance(conv, "ingest", at)
 
     reason = ineligible(ndr, store, tms)
@@ -233,6 +234,29 @@ def readback(conv):
             pincode=slots["pincode"],
         )
     return reply.render("confirm_prepaid", language)
+
+
+# --- silence --------------------------------------------------------------
+# Silence is not an event the hooks can send, so these two are driven by a
+# timer in production and called directly by the harness.
+
+def remind(conv, at, store):
+    """Exactly one reminder, in the same language. Then the clock runs again."""
+    if conv["state"] != state.AWAITING_REPLY:
+        return conv, []
+    conv = state.advance(conv, "reminder_due", at)
+    text = reply.render("reminder", conv["language"], brand=conv.get("brand") or "your")
+    store.save(conv, at)
+    return conv, [text]
+
+
+def expire(conv, at, store):
+    """The reminder went unanswered. Hand to the desk; no further messages."""
+    if conv["state"] != state.REMINDER_SENT:
+        return conv, []
+    conv = state.advance(conv, "no_reply", at)
+    store.save(conv, at)
+    return conv, []
 
 
 # --- ending ---------------------------------------------------------------

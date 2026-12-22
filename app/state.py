@@ -125,7 +125,7 @@ class IllegalTransition(Exception):
     """Raised when a state/event pair is not in the table."""
 
 
-def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone=""):
+def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone="", brand=""):
     """A fresh conversation, sitting in INGESTED."""
     return {
         "conversation_id": conversation_id,
@@ -137,6 +137,7 @@ def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone=""):
         "outcome": None,
         "city": city,
         "phone": phone,
+        "brand": brand,
         "intent": None,
         "awaiting_confirm": False,
         "slots": {},
