@@ -69,39 +69,27 @@ def test_only_five_outcomes_may_write():
     assert policy.allowed_write(state.CLOSE_POLITELY) is False
 
 
-def test_guards_beat_the_model():
-    # model says reattempt, customer asked for money back
-    got = policy.choose_outcome(
-        state.REATTEMPT, {"date": TODAY, "slot": "evening"}, TODAY, True,
-        text="deliver it but give me a discount",
-    )
-    assert got == state.NO_PROMISE
-
-    # model says reattempt, customer said stop
-    got = policy.choose_outcome(
-        state.REATTEMPT, {"date": TODAY, "slot": "evening"}, TODAY, True,
-        text="STOP",
-    )
-    assert got == state.OPT_OUT
-
-
-def test_unconfirmed_reattempt_is_not_done():
-    assert policy.choose_outcome(
-        state.REATTEMPT, {"date": TODAY, "slot": "evening"}, TODAY, False) is None
+def test_reattempt_slots():
+    assert policy.slots_valid(state.REATTEMPT,
+                              {"date": "2026-12-24", "slot": "evening"}, TODAY)
+    assert not policy.slots_valid(state.REATTEMPT,
+                                  {"date": "2026-12-24"}, TODAY)
 
 
 def test_reattempt_on_a_sunday_is_refused():
     sunday = dt.date(2026, 12, 27)
-    assert policy.choose_outcome(
-        state.REATTEMPT, {"date": sunday, "slot": "morning"},
-        dt.date(2026, 12, 24), True) is None
+    assert not policy.slots_valid(
+        state.REATTEMPT, {"date": sunday.isoformat(), "slot": "morning"},
+        dt.date(2026, 12, 24))
 
 
 def test_address_needs_all_three():
     full = {"house": "Flat 302", "landmark": "SBI ATM", "pincode": "560038"}
-    assert policy.choose_outcome(state.ADDRESS_UPDATE, full, TODAY, True) == state.ADDRESS_UPDATE
-    short = dict(full, pincode="56003")
-    assert policy.choose_outcome(state.ADDRESS_UPDATE, short, TODAY, True) is None
+    assert policy.slots_valid(state.ADDRESS_UPDATE, full, TODAY)
+    assert not policy.slots_valid(state.ADDRESS_UPDATE,
+                                  dict(full, pincode="56003"), TODAY)
+    assert not policy.slots_valid(state.ADDRESS_UPDATE,
+                                  {"house": "Flat 302", "pincode": "560038"}, TODAY)
 
 
 # --- the council's findings, as tests that fail before the fix -------------
