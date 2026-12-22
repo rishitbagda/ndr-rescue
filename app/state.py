@@ -178,6 +178,23 @@ def advance(conv, event, at, **data):
     return out
 
 
+def reopen(conv, at):
+    """A redirect or a refused promise does not end the conversation.
+
+    Both record what happened on that turn, and a later message can still
+    resolve the delivery. Every other end state is genuinely over.
+    """
+    if conv["state"] not in SUPERSEDABLE:
+        raise IllegalTransition(f"{conv['state']} cannot be reopened")
+    out = dict(conv)
+    out["timeline"] = conv["timeline"] + [
+        {"at": at, "event": "reopen", "from": conv["state"], "to": AWAITING_REPLY}
+    ]
+    out["state"] = AWAITING_REPLY
+    out["outcome"] = None
+    return out
+
+
 def is_final(conv):
     """True when nothing more can happen without a human releasing it."""
     return conv["state"] in FINAL

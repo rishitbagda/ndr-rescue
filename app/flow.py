@@ -145,6 +145,10 @@ def handle(conv, text, at, store, tms, today):
     conv = dict(conv)
     conv["language"] = reply.language_for(text, conv["language"])
 
+    # A redirect or a refused promise is not the end of the conversation.
+    if conv["state"] in state.SUPERSEDABLE:
+        conv = state.reopen(conv, at)
+
     if conv["state"] in (state.AWAITING_REPLY, state.REMINDER_SENT):
         conv = state.advance(conv, "customer_message", at, text=text)
     elif conv["state"] not in (state.CLASSIFY, state.COLLECT, state.CONFIRM):

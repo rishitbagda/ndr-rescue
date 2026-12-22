@@ -202,3 +202,33 @@ def test_unknown_serviceability_hands_off_rather_than_guessing(monkeypatch, st):
     conv, _ = flow.handle(conv, "naya address", AT, st, fake, TODAY)
     assert conv["state"] == state.HUMAN_TAKEOVER
     assert fake.calls == []
+
+
+def test_a_redirect_can_still_resolve_later(monkeypatch, st):
+    fake = FakeTms()
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "redirect")
+    conv, _ = flow.handle(conv, "aaj match kaun jeeta", AT, st, fake, TODAY)
+    assert conv["state"] == state.REDIRECT
+    assert fake.calls == []
+
+    # The customer comes back to the parcel.
+    say(monkeypatch, "reattempt", {"date": "2026-12-24", "slot": "evening"})
+    conv, _ = flow.handle(conv, "kal shaam bhej do", AT, st, fake, TODAY)
+    assert conv["state"] == state.AWAITING_REPLY
+    conv, _ = flow.handle(conv, "haan", AT, st, fake, TODAY)
+    assert conv["state"] == state.REATTEMPT
+    assert len(fake.calls) == 1
+
+
+def test_a_refused_promise_can_still_resolve_later(monkeypatch, st):
+    fake = FakeTms()
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "no_promise")
+    conv, _ = flow.handle(conv, "discount do", AT, st, fake, TODAY)
+    assert conv["state"] == state.NO_PROMISE
+
+    say(monkeypatch, "rto")
+    conv, _ = flow.handle(conv, "theek hai wapas kar do", AT, st, fake, TODAY)
+    assert conv["state"] == state.RTO
+    assert fake.calls[0][0] == "rto"
