@@ -67,6 +67,18 @@ The TMS key comes from the request and is held in memory only: it is never
 written to the database or to a log line, because the brief makes that a legal
 requirement.
 
+## Known limits
+
+**Storage is a file, and the free tier has no disk.** On Render's free plan the
+container filesystem is ephemeral, so a redeploy or a restart loses the
+conversation table. In practice that means an in-flight conversation would
+answer 404 after a restart. Fixing it is one file: `store.py` is the only thing
+that talks to SQLite, and swapping it for Postgres changes nothing above it.
+
+**One process.** The conversation lock is in memory, so two instances behind a
+load balancer would not exclude each other. The idempotency key still protects
+the TMS, because it is derived from the request rather than from the lock.
+
 ## The five things that may be written
 
     reattempt        a new delivery date and slot
