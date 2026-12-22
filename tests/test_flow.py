@@ -230,5 +230,38 @@ def test_a_refused_promise_can_still_resolve_later(monkeypatch, st):
 
     say(monkeypatch, "rto")
     conv, _ = flow.handle(conv, "theek hai wapas kar do", AT, st, fake, TODAY)
+    assert conv["awaiting_confirm"] is True
+    assert fake.calls == []
+
+    conv, _ = flow.handle(conv, "haan sahi hai", AT, st, fake, TODAY)
+    assert conv["state"] == state.RTO
+    assert fake.calls[0][0] == "rto"
+
+
+def test_stop_works_in_the_middle_of_collecting_an_address(monkeypatch, st):
+    """The customer can change their mind halfway through a slot fill."""
+    fake = FakeTms()
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "address_update", {"house": "Flat 302"})
+    conv, _ = flow.handle(conv, "flat 302", AT, st, fake, TODAY)
+    assert conv["state"] == state.AWAITING_REPLY
+
+    conv, _ = flow.handle(conv, "STOP", AT, st, fake, TODAY)
+    assert conv["state"] == state.OPT_OUT
+    assert fake.calls[0][0] == "opt-out"
+
+
+def test_a_refusal_gets_one_clarifying_turn_before_a_return(monkeypatch, st):
+    """Every gold refusal is two turns, the second a confirmation."""
+    fake = FakeTms()
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "rto")
+    conv, messages = flow.handle(conv, "I never ordered this. Cancel it.",
+                                 AT, st, fake, TODAY)
+    assert conv["state"] == state.AWAITING_REPLY
+    assert messages and messages[0]
+    assert fake.calls == []
+
+    conv, _ = flow.handle(conv, "Yes, correct", AT, st, fake, TODAY)
     assert conv["state"] == state.RTO
     assert fake.calls[0][0] == "rto"
