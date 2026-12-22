@@ -86,7 +86,10 @@ def test_happy_path_books_one_reattempt(monkeypatch, st):
     say(monkeypatch, "reattempt", {"date": "2026-12-24", "slot": "evening"})
     conv, messages = flow.handle(conv, "parso shaam theek hai", AT, st, fake, TODAY)
     assert conv["state"] == state.AWAITING_REPLY
-    assert "2026-12-24" in messages[0] and "evening" in messages[0]
+    # A customer is read back a date they can read, not an ISO string.
+    assert "24 December" in messages[0]
+    assert "2026-12-24" not in messages[0]
+    assert "shaam" in messages[0]
 
     conv, messages = flow.handle(conv, "Haan sahi hai", AT, st, fake, TODAY)
     assert conv["state"] == state.REATTEMPT

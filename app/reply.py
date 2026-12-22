@@ -172,6 +172,41 @@ TEXT = {
 
 LANGUAGES = ("en", "hinglish", "hi", "ta")
 
+# A customer should never be read back an ISO date or the word "evening".
+SLOT_WORD = {
+    "morning":   {"en": "morning", "hinglish": "subah", "hi": "सुबह", "ta": "காலை"},
+    "afternoon": {"en": "afternoon", "hinglish": "dopahar", "hi": "दोपहर", "ta": "மதியம்"},
+    "evening":   {"en": "evening", "hinglish": "shaam", "hi": "शाम", "ta": "மாலை"},
+}
+
+MONTH = {
+    "en": ("January", "February", "March", "April", "May", "June", "July",
+           "August", "September", "October", "November", "December"),
+    "hinglish": ("January", "February", "March", "April", "May", "June", "July",
+                 "August", "September", "October", "November", "December"),
+    "hi": ("जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई",
+           "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"),
+    "ta": ("ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை",
+           "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்"),
+}
+
+
+def human_date(iso, language="en"):
+    """"2026-12-24" -> "24 December". Falls back to the string it was given."""
+    try:
+        year, month, day = (int(part) for part in str(iso).split("-"))
+    except (TypeError, ValueError):
+        return str(iso)
+    names = MONTH.get(language) or MONTH["en"]
+    return f"{day} {names[month - 1]}"
+
+
+def slot_word(slot, language="en"):
+    block = SLOT_WORD.get(slot)
+    if not block:
+        return str(slot)
+    return block.get(language) or block["en"]
+
 
 def render(key, language, **kw):
     """One string, in the customer's language, falling back to English."""

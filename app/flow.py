@@ -294,7 +294,8 @@ def readback(conv):
     language = conv["language"]
     if conv["intent"] == state.REATTEMPT:
         return reply.render("confirm_reattempt", language,
-                            date=slots["date"], slot=slots["slot"])
+                            date=reply.human_date(slots["date"], language),
+                            slot=reply.slot_word(slots["slot"], language))
     if conv["intent"] == state.ADDRESS_UPDATE:
         return reply.render(
             "confirm_address", language,
@@ -417,6 +418,7 @@ def closing_text(conv):
     if key is None:
         return reply.render("unsure", language)
     if outcome == state.REATTEMPT:
-        return reply.render(key, language, date=conv["slots"]["date"],
-                            slot=conv["slots"]["slot"])
+        return reply.render(key, language,
+                            date=reply.human_date(conv["slots"]["date"], language),
+                            slot=reply.slot_word(conv["slots"]["slot"], language))
     return reply.render(key, language)
