@@ -130,6 +130,7 @@ def ndr_for(conv, index):
         "brand": conv["brand"],
         "reason_code": conv["reason_code"],
         "cod_amount": 499,
+        "payment_mode": "COD",   # every event in the pilot pack is COD
         "customer": {"name": "customer", "phone": f"90000{index:05d}",
                      "preferred_language": None},
         "address": {"line1": "x", "city": conv["city"], "pincode": "400001"},
