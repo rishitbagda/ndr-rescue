@@ -86,6 +86,7 @@ TRANSITIONS = {
         # Some outcomes need no collection at all: a refusal, a STOP. They go
         # straight to a write, or straight to an end state.
         "write": WRITE_PENDING,
+        "ask": AWAITING_REPLY,
         "resolved": None,
         "handoff": HUMAN_TAKEOVER,
     },
@@ -130,7 +131,7 @@ class IllegalTransition(Exception):
     """Raised when a state/event pair is not in the table."""
 
 
-def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone="", brand=""):
+def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone="", brand="", payment_mode=""):
     """A fresh conversation, sitting in INGESTED."""
     return {
         "conversation_id": conversation_id,
@@ -143,6 +144,8 @@ def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone="", 
         "city": city,
         "phone": phone,
         "brand": brand,
+        "payment_mode": payment_mode,
+        "reminded": False,
         "intent": None,
         "awaiting_confirm": False,
         "slots": {},

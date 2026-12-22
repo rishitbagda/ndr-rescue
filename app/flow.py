@@ -109,7 +109,8 @@ def start(ndr, at, store, tms, today):
                      ndr["reason_code"], language,
                      city=(ndr.get("address") or {}).get("city", ""),
                      phone=(ndr.get("customer") or {}).get("phone", ""),
-                     brand=brand_of(ndr))
+                     brand=brand_of(ndr),
+                     payment_mode=ndr.get("payment_mode") or "")
     conv = state.advance(conv, "ingest", at)
 
     reason = ineligible(ndr, store, tms)
@@ -182,10 +183,23 @@ def handle(conv, text, at, store, tms, today):
             store.save(conv, at)
             return conv, [reply.render("ask_date", conv["language"])]
 
+    # An address turn is read here, never by the model. Legal, not preferential.
+    if conv.get("intent") == state.ADDRESS_UPDATE:
+        conv["slots"] = {**conv["slots"], **policy.parse_address(text)}
+        return collect(conv, state.ADDRESS_UPDATE, at, store, tms, today)
+
     result = extract.classify(text, today, conv["language"])
     conv["slots"] = parse_date({**conv["slots"], **result["slots"]})
 
     intent = result["intent"]
+
+    # Prepaid only exists for a cash-on-delivery shipment. Anything else is a
+    # different conversation and goes to a person.
+    if intent == state.PREPAID and str(conv.get("payment_mode", "")).upper() != "COD":
+        conv = state.advance(conv, "handoff", at, why="prepaid asked on a non-COD shipment")
+        store.save(conv, at)
+        return conv, [reply.render("unsure", conv["language"])]
+
     if intent in (state.REATTEMPT, state.ADDRESS_UPDATE, state.PREPAID):
         return collect(conv, intent, at, store, tms, today)
 
@@ -288,10 +302,15 @@ def readback(conv):
 # timer in production and called directly by the harness.
 
 def remind(conv, at, store):
-    """Exactly one reminder, in the same language. Then the clock runs again."""
-    if conv["state"] != state.AWAITING_REPLY:
+    """Exactly one reminder, in the same language. Then the clock runs again.
+
+    One, not two: the desk hand-off can return a conversation to AWAITING_REPLY,
+    and without this flag that path is a legal second reminder.
+    """
+    if conv["state"] != state.AWAITING_REPLY or conv.get("reminded"):
         return conv, []
     conv = state.advance(conv, "reminder_due", at)
+    conv["reminded"] = True
     text = reply.render("reminder", conv["language"], brand=conv.get("brand") or "your")
     store.save(conv, at)
     return conv, [text]
