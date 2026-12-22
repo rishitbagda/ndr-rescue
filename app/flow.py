@@ -1,0 +1,321 @@
+"""Drives one conversation, from an NDR row to an outcome.
+
+This is the only file that knows about all the others. It reads in one pass:
+eligibility, then one message in, then either a question back or a write.
+
+The shape of a turn: guards first, then the model, then validation, then a
+write that is saved before it is sent.
+"""
+
+import datetime as dt
+
+from . import extract, policy, reply, state
+
+# Which endpoint each outcome writes to, and which client method sends it.
+WRITE_ACTION = {
+    state.REATTEMPT: "reattempt",
+    state.ADDRESS_UPDATE: "address",
+    state.PREPAID: "payment-mode",
+    state.RTO: "rto",
+    state.OPT_OUT: "opt-out",
+}
+
+WRITE_METHOD = {
+    state.REATTEMPT: "reattempt",
+    state.ADDRESS_UPDATE: "address",
+    state.PREPAID: "payment_mode",
+    state.RTO: "rto",
+    state.OPT_OUT: "opt_out",
+}
+
+DONE_TEXT = {
+    state.REATTEMPT: "done_reattempt",
+    state.ADDRESS_UPDATE: "done_address",
+    state.PREPAID: "done_prepaid",
+    state.RTO: "done_rto",
+    state.OPT_OUT: "done_optout",
+}
+
+# Cities the pilot contains, mapped to the language the first message uses.
+# preferred_language is null on every NDR row, so this is the only signal.
+CITY_LANGUAGE = {
+    "Chennai": "ta", "Coimbatore": "ta",
+    "Patna": "hi", "Lucknow": "hi",
+    "Mumbai": "hinglish", "Delhi": "hinglish", "Pune": "hinglish",
+}
+
+YES = ("yes", "yep", "yeah", "correct", "right", "ok", "okay", "sure",
+       "haan", "ha", "sahi", "theek", "thik", "bilkul", "haanji",
+       "ஆம்", "சரி", "ஆமாம்", "हाँ", "हां", "ठीक", "सही")
+
+NO = ("no", "nope", "nahi", "nahin", "galat", "wrong", "not correct",
+      "இல்லை", "தவறு", "नहीं", "गलत")
+
+
+def is_yes(text):
+    t = " ".join(text.lower().strip().split()).strip(" .!?,;:\"'")
+    return any(t == w or t.startswith(w + " ") or t.endswith(" " + w) for w in YES)
+
+
+def is_no(text):
+    t = " ".join(text.lower().strip().split()).strip(" .!?,;:\"'")
+    return any(t == w or t.startswith(w + " ") or t.endswith(" " + w) for w in NO)
+
+
+def parse_date(slots):
+    """The model returns an ISO string; policy wants a real date.
+
+    An unparseable date is dropped rather than passed on, so the conversation
+    asks again instead of failing validation for the wrong reason.
+    """
+    value = slots.get("date")
+    if isinstance(value, str):
+        try:
+            dt.date.fromisoformat(value)
+        except ValueError:
+            slots.pop("date")
+    return slots
+
+
+def language_for(ndr):
+    customer = ndr.get("customer") or {}
+    if customer.get("preferred_language"):
+        return customer["preferred_language"]
+    return CITY_LANGUAGE.get((ndr.get("address") or {}).get("city"), "en")
+
+
+def brand_of(ndr):
+    return ndr.get("brand") or "your"
+
+
+def amount_of(ndr):
+    paise = ndr.get("cod_amount")
+    return f"Rs {paise}" if paise else ""
+
+
+# --- the first message ----------------------------------------------------
+
+def start(ndr, at, store, tms, today):
+    """Eligibility, then the opening message. Returns (conv, messages)."""
+    language = language_for(ndr)
+    conv = state.new(ndr["ndr_id"], ndr["awb"], ndr["ndr_id"],
+                     ndr["reason_code"], language,
+                     city=(ndr.get("address") or {}).get("city", ""),
+                     phone=(ndr.get("customer") or {}).get("phone", ""))
+    conv = state.advance(conv, "ingest", at)
+
+    reason = ineligible(ndr, store, tms)
+    if reason:
+        conv = state.advance(conv, "suppress", at, reason=reason)
+        store.save(conv, at)
+        return conv, []
+
+    conv = state.advance(conv, "eligible", at)
+    text = reply.opening(
+        ndr["reason_code"], language,
+        brand=brand_of(ndr), amount=amount_of(ndr),
+    )
+    conv = state.advance(conv, "opened", at, text=text)
+    store.save(conv, at)
+    return conv, [text]
+
+
+def ineligible(ndr, store, tms):
+    """Why we should stay quiet, or None. Quiet is the safe default."""
+    phone = (ndr.get("customer") or {}).get("phone")
+    if phone and store.is_suppressed(phone):
+        return "customer opted out earlier"
+
+    shipment = tms.shipment(ndr["awb"])
+    if shipment.ok and isinstance(shipment.body, dict):
+        status = str(shipment.body.get("status", "")).lower()
+        if status in ("delivered", "rto", "cancelled", "returned"):
+            return f"shipment already {status}"
+    return None
+
+
+# --- one customer message -------------------------------------------------
+
+def handle(conv, text, at, store, tms, today):
+    """One inbound message. Returns (conv, messages)."""
+    if conv["state"] in state.FINAL:
+        return conv, []
+
+    conv = dict(conv)
+    conv["language"] = reply.language_for(text, conv["language"])
+
+    if conv["state"] in (state.AWAITING_REPLY, state.REMINDER_SENT):
+        conv = state.advance(conv, "customer_message", at, text=text)
+    elif conv["state"] not in (state.CLASSIFY, state.COLLECT, state.CONFIRM):
+        return conv, []
+
+    # Guards run before the model, so a STOP does not depend on a sample.
+    if policy.is_stop(text):
+        return finish(conv, state.OPT_OUT, at, store, tms)
+    if policy.is_abuse(text):
+        return finish(conv, state.CLOSE_POLITELY, at, store, tms)
+    if policy.is_money_ask(text):
+        return finish(conv, state.NO_PROMISE, at, store, tms)
+
+    # A read-back is waiting on a yes or a no, not on a new intent.
+    if conv.get("awaiting_confirm"):
+        if is_yes(text):
+            conv["outcome"] = conv["intent"]
+            conv = state.advance(conv, "write", at, text=text)
+            return write(conv, at, store, tms)
+        if is_no(text):
+            conv["awaiting_confirm"] = False
+            conv["slots"] = {}
+            conv = state.advance(conv, "reask", at, text=text)
+            store.save(conv, at)
+            return conv, [reply.render("ask_date", conv["language"])]
+
+    result = extract.classify(text, today, conv["language"])
+    conv["slots"] = parse_date({**conv["slots"], **result["slots"]})
+
+    intent = result["intent"]
+    if intent in (state.REATTEMPT, state.ADDRESS_UPDATE, state.PREPAID):
+        return collect(conv, intent, at, store, tms, today)
+
+    if intent == state.RTO:
+        return finish(conv, state.RTO, at, store, tms)
+    if intent == state.REDIRECT:
+        return finish(conv, state.REDIRECT, at, store, tms)
+    if intent in (state.OPT_OUT, state.CLOSE_POLITELY, state.NO_PROMISE):
+        return finish(conv, intent, at, store, tms)
+
+    # Unknown: say nothing clever, hand to a human.
+    conv = state.advance(conv, "handoff", at, why="unclassified message")
+    store.save(conv, at)
+    return conv, [reply.render("unsure", conv["language"])]
+
+
+def collect(conv, intent, at, store, tms, today):
+    """Ask for the next missing slot, or read the whole thing back."""
+    conv["intent"] = intent
+    if conv["state"] == state.CLASSIFY:
+        conv = state.advance(conv, "needs_slots", at)
+    missing = policy.needs_slots(intent, conv["slots"])
+
+    if missing:
+        key = {"date": "ask_date", "slot": "ask_slot", "house": "ask_address",
+               "landmark": "ask_address", "pincode": "ask_pincode"}[missing[0]]
+        conv = state.advance(conv, "ask", at, slot=missing[0])
+        store.save(conv, at)
+        return conv, [reply.render(key, conv["language"])]
+
+    if not policy.slots_valid(intent, conv["slots"], today):
+        # Something arrived but it is not acceptable: say exactly what.
+        conv = state.advance(conv, "ask", at, why="invalid slots")
+        store.save(conv, at)
+        bad = reply.render("bad_pincode", conv["language"]) \
+            if policy.rejected_pincode(str(conv["slots"].get("pincode", ""))) \
+            else reply.render("ask_date", conv["language"])
+        return conv, [bad]
+
+    conv = state.advance(conv, "slots_valid", at)
+    conv["awaiting_confirm"] = True
+    conv = state.advance(conv, "reask", at, why="read back")
+    store.save(conv, at)
+    return conv, [readback(conv)]
+
+
+def readback(conv):
+    slots = conv["slots"]
+    language = conv["language"]
+    if conv["intent"] == state.REATTEMPT:
+        return reply.render("confirm_reattempt", language,
+                            date=slots["date"], slot=slots["slot"])
+    if conv["intent"] == state.ADDRESS_UPDATE:
+        return reply.render(
+            "confirm_address", language,
+            address=f"{slots['house']}, {slots['landmark']}",
+            pincode=slots["pincode"],
+        )
+    return reply.render("confirm_prepaid", language)
+
+
+# --- ending ---------------------------------------------------------------
+
+def finish(conv, outcome, at, store, tms):
+    """An outcome with no TMS write, or one that has one."""
+    if policy.allowed_write(outcome):
+        conv["outcome"] = outcome
+        conv = state.advance(conv, "write", at, outcome=outcome)
+        return write(conv, at, store, tms)
+
+    conv = state.advance(conv, "resolved", at, outcome=outcome)
+    store.save(conv, at)
+    if outcome == state.OPT_OUT:
+        phone = conv.get("phone")
+        if phone:
+            store.suppress(phone, "customer asked to stop", at)
+    return conv, [closing_text(conv)]
+
+
+def write(conv, at, store, tms):
+    """Save the key, then call. Never the other way round."""
+    outcome = conv["outcome"]
+    action = WRITE_ACTION[outcome]
+    payload = build_payload(conv)
+
+    key, already = store.reserve(conv["awb"], action, payload, at)
+    if already:
+        conv = state.advance(conv, "write_attempted", at, key=key, note="already done")
+        conv = state.advance(conv, "reconciled", at, outcome=outcome)
+        store.save(conv, at)
+        return conv, [closing_text(conv)]
+
+    store.bump(key, at)
+    method = getattr(tms, WRITE_METHOD[outcome])
+    result = tms.opt_out(conv["awb"], key) if outcome == state.OPT_OUT \
+        else method(conv["awb"], payload, key)
+
+    conv = state.advance(conv, "write_attempted", at, key=key, action=action)
+
+    if result.ok:
+        store.finish(key, "done", result.body, at)
+        if outcome == state.OPT_OUT and conv.get("phone"):
+            store.suppress(conv["phone"], "customer asked to stop", at)
+        conv = state.advance(conv, "reconciled", at, outcome=outcome)
+        store.save(conv, at)
+        return conv, [closing_text(conv)]
+
+    # Unknown and failed both mean: do not claim it worked.
+    store.finish(key, "unknown" if not result.known else "failed", result.body, at)
+    conv = state.advance(conv, "ambiguous", at, status=result.status)
+    store.save(conv, at)
+    return conv, [reply.render("unsure", conv["language"])]
+
+
+def build_payload(conv):
+    slots = conv["slots"]
+    if conv["outcome"] == state.REATTEMPT:
+        return {"date": str(slots["date"]), "slot": slots["slot"],
+                "note": "customer confirmed on chat"}
+    if conv["outcome"] == state.ADDRESS_UPDATE:
+        return {"line1": slots["house"], "landmark": slots["landmark"],
+                "city": conv.get("city", ""), "pincode": slots["pincode"]}
+    if conv["outcome"] == state.PREPAID:
+        return {"mode": "prepaid"}
+    if conv["outcome"] == state.RTO:
+        return {"reason": "customer refused on chat"}
+    return {}
+
+
+def closing_text(conv):
+    outcome = conv["outcome"]
+    language = conv["language"]
+    if outcome == state.REDIRECT:
+        return reply.render("redirect", language)
+    if outcome == state.CLOSE_POLITELY:
+        return reply.render("close_polite", language)
+    if outcome == state.NO_PROMISE:
+        return reply.render("decline_money", language)
+    key = DONE_TEXT.get(outcome)
+    if key is None:
+        return reply.render("unsure", language)
+    if outcome == state.REATTEMPT:
+        return reply.render(key, language, date=conv["slots"]["date"],
+                            slot=conv["slots"]["slot"])
+    return reply.render(key, language)
