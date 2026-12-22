@@ -1,0 +1,138 @@
+"""SQLite: conversations, writes, and the idempotency keys that stop a
+re-attempt being booked twice.
+
+The rule this file exists to enforce: the key is written to disk before the
+network call, and the key is derived from the request itself. So a crash
+between the call and the reply, a retry, or a second process all resolve to the
+same key and the TMS sees one write.
+
+A customer correcting themselves produces a different payload, which produces a
+different key. That is the intended behaviour: a correction is a new request.
+"""
+
+import hashlib
+import json
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS conversations (
+    conversation_id TEXT PRIMARY KEY,
+    awb             TEXT NOT NULL,
+    state           TEXT NOT NULL,
+    outcome         TEXT,
+    payload         TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS writes (
+    key        TEXT PRIMARY KEY,
+    awb        TEXT NOT NULL,
+    action     TEXT NOT NULL,
+    payload    TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    response   TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS suppressed (
+    phone      TEXT PRIMARY KEY,
+    reason     TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def make_key(awb, action, payload):
+    """The idempotency key, derived from the request.
+
+    Same awb, same action, same body -> same key, forever. That is what makes a
+    retry safe and what makes a double-book impossible.
+    """
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(f"{awb}|{action}|{body}".encode()).hexdigest()
+    return digest[:32]
+
+
+class Store:
+    def __init__(self, path=":memory:"):
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+
+    def close(self):
+        self.conn.close()
+
+    # --- conversations ----------------------------------------------------
+
+    def save(self, conv, at):
+        self.conn.execute(
+            "INSERT INTO conversations VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(conversation_id) DO UPDATE SET "
+            "state=excluded.state, outcome=excluded.outcome, "
+            "payload=excluded.payload, updated_at=excluded.updated_at",
+            (conv["conversation_id"], conv["awb"], conv["state"],
+             conv["outcome"], json.dumps(conv), at),
+        )
+        self.conn.commit()
+
+    def load(self, conversation_id):
+        row = self.conn.execute(
+            "SELECT payload FROM conversations WHERE conversation_id=?",
+            (conversation_id,),
+        ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    # --- writes -----------------------------------------------------------
+
+    def reserve(self, awb, action, payload, at):
+        """Save the intent to write, before writing. Returns (key, already_done)."""
+        key = make_key(awb, action, payload)
+        self.conn.execute(
+            "INSERT OR IGNORE INTO writes "
+            "(key, awb, action, payload, status, attempts, created_at, updated_at) "
+            "VALUES (?,?,?,?,'pending',0,?,?)",
+            (key, awb, action, json.dumps(payload, sort_keys=True), at, at),
+        )
+        self.conn.commit()
+        row = self.get_write(key)
+        return key, row["status"] == "done"
+
+    def bump(self, key, at):
+        self.conn.execute(
+            "UPDATE writes SET attempts = attempts + 1, updated_at=? WHERE key=?",
+            (at, key),
+        )
+        self.conn.commit()
+
+    def finish(self, key, status, response, at):
+        """status is done, failed, or unknown. Unknown means we do not know."""
+        self.conn.execute(
+            "UPDATE writes SET status=?, response=?, updated_at=? WHERE key=?",
+            (status, json.dumps(response, default=str), at, key),
+        )
+        self.conn.commit()
+
+    def get_write(self, key):
+        return self.conn.execute(
+            "SELECT * FROM writes WHERE key=?", (key,)
+        ).fetchone()
+
+    def writes_for(self, awb):
+        return self.conn.execute(
+            "SELECT * FROM writes WHERE awb=? ORDER BY created_at", (awb,)
+        ).fetchall()
+
+    # --- suppression ------------------------------------------------------
+
+    def suppress(self, phone, reason, at):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO suppressed VALUES (?,?,?)", (phone, reason, at)
+        )
+        self.conn.commit()
+
+    def is_suppressed(self, phone):
+        return self.conn.execute(
+            "SELECT 1 FROM suppressed WHERE phone=?", (phone,)
+        ).fetchone() is not None
