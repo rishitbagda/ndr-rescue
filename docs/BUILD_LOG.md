@@ -1,0 +1,145 @@
+# Build log
+
+What was built, in order, and what broke on the way. This is the record the AI
+walkthrough is scored against: the rules ask how the code is structured, what
+broke and how it was fixed, and where AI helped and where it was checked. The
+answers are here rather than remembered.
+
+Five days: 21 to 26 December 2026.
+
+---
+
+## The problem, in one paragraph
+
+A cash-on-delivery parcel fails its first delivery attempt. About 18% of them do.
+A forty-person desk in Gurugram then phones the customer from a spreadsheet and
+reaches about 35% of them, usually after the courier has already marked the
+parcel for return. Each return costs the brand Rs 150 to 200 in two-way freight,
+and brands are leaving over it. The ask: reach every one of those customers
+within 30 minutes, on chat, in their language, fix what can be fixed, and write
+the outcome into the delivery system so the courier app shows it on the next run.
+
+## The one decision everything follows from
+
+The model reads; the code acts.
+
+One language model call turns a customer message into an intent and a few slots.
+Every state transition, every validation and every write to the delivery system
+is deterministic Python. The model cannot book a courier, promise money, or
+message someone who asked it to stop, because it has no ability to do any of
+those things. The worst it can do is pick the wrong intent, and the code then
+refuses to act on it.
+
+The visible consequence: `grep` for the model client returns one file,
+`app/extract.py`. That is a reviewable claim rather than an assurance.
+
+---
+
+## Day 1, 22 December: the core
+
+Built in one pass, in this order. Each commit is one thing and says why.
+
+| Commit | What it did |
+|---|---|
+| `a173064` | Scaffold: the pilot pack, a readme that states the idea, an env example. |
+| `e220250` | The state machine. Eleven active states, nine outcomes, and a write allowlist of five. |
+| `e29952c` | The guards that run before the model: STOP, abuse, money, dates, pincode. |
+| `c81780f` | The guards checked against all 300 labelled conversations, both directions. |
+| `44e2744` | The one model call. JSON only; anything else becomes `unknown` and goes to a human. |
+| `80115b2` | Every customer-facing string, in English, Hinglish, Hindi and Tamil. |
+| `9292526` | The TMS client: rate-limited, Retry-After honoured, idempotency key required as an argument. |
+| `f19cdba` | Why the code is split this way. |
+| `4730f89` | Collect and confirm are transient; a refusal needs no collection, so CLASSIFY can write directly. |
+| `660e745` | The store, and the key saved before the call rather than after it. |
+| `5e55e55` | `flow.py`: one conversation, from NDR row to outcome. |
+| `0853daf` | Whole conversations end to end, with the model and the TMS stubbed. |
+| `ec33e05` | The two endpoints the evaluator calls. The TMS key never leaves memory. |
+| `d12b77e` | One reminder, then the desk. Silence is not an event the hooks can send. |
+| `e51b6bc` | The eval harness: all 300 conversations, failures printed rather than counted. |
+| `45bcb24` | Scope and decision log, so the client can argue with what we did not build. |
+| `b0ab4ea` | Readme covers scoring and running. |
+| `7499030` | A Render blueprint, and the two limits that come with it. |
+| `f19a26d` | A six-digit pincode is not enough; the TMS has to deliver there. |
+| `c45a3fc` | A redirect or a refused promise can still be resolved later. |
+| `603e522` | `valid_date` accepts the ISO string the model actually returns. |
+
+**Where that landed:** 21 commits, 44 tests, and a keyword baseline of 219/300,
+73.0%.
+
+The first real number came from the harness, and it was useful for a reason that
+had nothing to do with the model. Two whole classes were scoring zero for
+structural reasons: 21 conversations have no customer turns at all, and nothing
+in the hook contract can send silence, so without driving the reminder clock
+those could never reach `no_reply`. And off-topic was being read as a re-attempt
+because "aaj" is a date word.
+
+---
+
+## The review that changed the numbers
+
+Three models reviewed the four core modules against the client brief, the state
+machine, the nine end states and the answer key: Gemini on rishitbagda2005,
+Claude on cloud.rishit, ChatGPT on rishitbagda2005. One question rather than a
+general review: can this code double-book a re-attempt, promise money, message a
+customer who said STOP, or accept a truncated pincode.
+
+They found 23 real problems. Every one was reproduced in Python before being
+accepted; two of their claims were thrown away as artefacts of how the models
+read the file.
+
+**Verdict from all three, in their own words: do not ship yet.** The
+architecture held. Four of the guarantees the code claimed were not enforced by
+it.
+
+### What broke, and how it was fixed
+
+| What was wrong | Why it mattered | Fix |
+|---|---|---|
+| Guards matched substrings | "Flat 302, ABC Towers" and "Kothanur" read as abuse; "kal chhutti hai" (a holiday) read as a refund demand | Whole-word matching, with Devanagari and Tamil coming through as single tokens |
+| "mat bhejo" matched anywhere | "aaj mat bhejo, kal bhejo" (send it tomorrow) permanently opted the customer out | A stop phrase only counts when the rest of the message is filler |
+| `may_write` was inverted and never called | Returned False at the write point, True after the conversation ended | It is now True at exactly `WRITE_PENDING`, and `flow.write` refuses from anywhere else |
+| Resolving from CLASSIFY could reach a writable outcome | One model classification could book a courier with no slots and no confirmation | `resolved` is rejected for the five writing outcomes; they must pass through `WRITE_PENDING` |
+| The tokeniser split Devanagari | The vowel signs in "हाँ" are combining marks and `\w` drops them, so every Hindi and Tamil confirmation was silently discarded | Split on whitespace and punctuation, keep everything else together |
+| `is_yes` compared whole strings | "Haan, sahi hai." was not a yes because of the comma | Word matching, and a no beats a yes when both appear |
+| Address turns reached the model | The brief makes it illegal; the docstring claimed otherwise | An address turn is read with rules and the model is not called |
+| The truncated-pincode re-ask was dead code | It existed and nothing called it; house numbers were read as pincodes | Reachable, and a 5-digit run only counts with a cue word or as the last number |
+| An unknown reason code skipped `.format()` | The customer received a literal "{brand}" | The fallback is formatted too |
+| `rto` fired on one classification | "I never ordered this" and "I don't want it" are different claims and a return is not free | One clarifying turn, then a confirmation |
+| Prepaid took the model's word | Nothing checked the shipment was cash on delivery | Checked before the intent is honoured |
+| A second reminder was reachable | The desk hand-off returns to `AWAITING_REPLY`, which is a legal path to another reminder | One per conversation |
+| Two decision paths | `policy.choose_outcome` duplicated `flow`'s branching and had drifted: no branch for a `close_politely` or `no_promise` intent | One path; `policy` judges slots, `flow` decides |
+| `valid_pincode` accepted Devanagari digits | `isdigit()` is true for १२३४५६, which would have been written to the TMS | ASCII only |
+| Slot text was interpolated unchecked | A landmark extracted as a list passed a truthiness check and was read back to the customer | Type-checked |
+| A malformed timeout raised | `float()` sat outside the `try`, so the request died instead of degrading to `unknown` | Inside |
+
+**Effect: 73.0% to 89.0%, with no model involved.** 54 conversations recovered,
+none of them by adding intelligence. The model was never the bottleneck for
+those; a tokeniser was.
+
+---
+
+## What running it found that testing it did not
+
+The app was booted against the real sandbox and driven through the two endpoints
+the evaluator calls. It opened a conversation in Hindi for a Hindi-speaking city,
+returned the same conversation on a repeat call for the same AWB, booked a
+re-attempt, and the shipment timeline showed `REATTEMPT_SCHEDULED`.
+
+It also read the customer back "Confirm kar raha hoon: 2026-12-24, evening". An
+ISO date and an English slot word, to a Hinglish customer. No unit test would
+have caught that, because every unit test was checking the value rather than the
+sentence. It now says "24 December, shaam", in all four languages, while the TMS
+still receives the canonical form.
+
+The script is `scripts/smoke.py` and can be repeated on any sandbox key.
+
+---
+
+## Where it stands
+
+- 54 tests, no network, no API key, under a second.
+- Keyword baseline 89.0% with no model. What is left is 12 prepaid cases, 9
+  refusals and 12 off-topic turns, which is the model's actual job.
+- The idempotency claim is verified against the live sandbox: two identical
+  writes left one event on the shipment timeline.
+- Not yet deployed, and the live model number does not exist yet.
