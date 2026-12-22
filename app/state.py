@@ -78,17 +78,24 @@ TRANSITIONS = {
     },
     CLASSIFY: {
         "needs_slots": COLLECT,
-        "resolved": None,  # replaced below by the chosen end state
+        # Some outcomes need no collection at all: a refusal, a STOP. They go
+        # straight to a write, or straight to an end state.
+        "write": WRITE_PENDING,
+        "resolved": None,
         "handoff": HUMAN_TAKEOVER,
     },
+    # COLLECT and CONFIRM are transient: we pass through them inside one
+    # turn, and every outbound message lands back in AWAITING_REPLY.
     COLLECT: {
-        "need_more": COLLECT,
+        "ask": AWAITING_REPLY,
         "slots_valid": CONFIRM,
+        "write": WRITE_PENDING,
         "handoff": HUMAN_TAKEOVER,
     },
     CONFIRM: {
         "confirmed": WRITE_PENDING,
-        "unconfirmed": COLLECT,
+        "reask": AWAITING_REPLY,
+        "write": WRITE_PENDING,
         "handoff": HUMAN_TAKEOVER,
     },
     WRITE_PENDING: {
@@ -118,7 +125,7 @@ class IllegalTransition(Exception):
     """Raised when a state/event pair is not in the table."""
 
 
-def new(conversation_id, awb, ndr_id, reason_code, language):
+def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone=""):
     """A fresh conversation, sitting in INGESTED."""
     return {
         "conversation_id": conversation_id,
@@ -128,6 +135,10 @@ def new(conversation_id, awb, ndr_id, reason_code, language):
         "language": language,
         "state": INGESTED,
         "outcome": None,
+        "city": city,
+        "phone": phone,
+        "intent": None,
+        "awaiting_confirm": False,
         "slots": {},
         "writes": [],
         "timeline": [],
