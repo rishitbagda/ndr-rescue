@@ -214,11 +214,40 @@ def collect(conv, intent, at, store, tms, today):
             else reply.render("ask_date", conv["language"])
         return conv, [bad]
 
+    if intent == state.ADDRESS_UPDATE:
+        checked, conv = check_serviceable(conv, at, store, tms)
+        if not checked:
+            return conv
+
     conv = state.advance(conv, "slots_valid", at)
     conv["awaiting_confirm"] = True
     conv = state.advance(conv, "reask", at, why="read back")
     store.save(conv, at)
     return conv, [readback(conv)]
+
+
+def check_serviceable(conv, at, store, tms):
+    """A six-digit pincode is not enough: the TMS has to deliver there.
+
+    Returns (ok_to_continue, conv). When the check cannot be made at all we hand
+    to a human rather than write an address we could not verify, and rather than
+    blame the customer for our own outage.
+    """
+    pincode = conv["slots"].get("pincode")
+    result = tms.serviceable(pincode)
+
+    if not result.ok or not isinstance(result.body, dict):
+        conv = state.advance(conv, "handoff", at, why="serviceability unknown")
+        store.save(conv, at)
+        return False, (conv, [reply.render("unsure", conv["language"])])
+
+    if result.body.get("serviceable") is False:
+        conv["slots"].pop("pincode", None)
+        conv = state.advance(conv, "ask", at, why="pincode not serviceable")
+        store.save(conv, at)
+        return False, (conv, [reply.render("not_serviceable", conv["language"])])
+
+    return True, conv
 
 
 def readback(conv):

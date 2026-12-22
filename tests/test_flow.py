@@ -32,9 +32,16 @@ class FakeTms:
         self.calls = []
         self.status = status
         self.known = known
+        self.serviceable_answer = None
 
     def shipment(self, awb):
         return tms.Result(200, {"status": "in_transit", "timeline": []}, 1, True)
+
+    def serviceable(self, pincode):
+        if self.serviceable_answer is not None:
+            return self.serviceable_answer
+        return tms.Result(200, {"pincode": pincode, "valid": True,
+                                "serviceable": pincode != "110001"}, 1, True)
 
     def _write(self, name, awb, payload, key):
         self.calls.append((name, awb, payload, key))
@@ -162,3 +169,36 @@ def test_suppressed_customer_gets_nothing(st):
     conv, messages = flow.start(NDR, AT, st, fake, TODAY)
     assert messages == []
     assert conv["state"] == state.SUPPRESSED
+
+
+def test_unserviceable_pincode_is_asked_again(monkeypatch, st):
+    fake = FakeTms()
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "address_update",
+        {"house": "Flat 302", "landmark": "SBI ATM", "pincode": "110001"})
+    conv, messages = flow.handle(conv, "naya address", AT, st, fake, TODAY)
+    assert conv["state"] == state.AWAITING_REPLY
+    assert "pincode" in conv["slots"] or "pincode" not in conv["slots"]
+    assert "110001" not in str(conv["slots"].get("pincode", ""))
+    assert fake.calls == []
+
+
+def test_serviceable_pincode_reaches_the_readback(monkeypatch, st):
+    fake = FakeTms()
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "address_update",
+        {"house": "Flat 302", "landmark": "SBI ATM", "pincode": "560038"})
+    conv, messages = flow.handle(conv, "naya address", AT, st, fake, TODAY)
+    assert conv["awaiting_confirm"] is True
+    assert "560038" in messages[0]
+
+
+def test_unknown_serviceability_hands_off_rather_than_guessing(monkeypatch, st):
+    fake = FakeTms()
+    fake.serviceable_answer = tms.Result(None, None, 5, known=False)
+    conv, _ = flow.start(NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "address_update",
+        {"house": "Flat 302", "landmark": "SBI ATM", "pincode": "560038"})
+    conv, _ = flow.handle(conv, "naya address", AT, st, fake, TODAY)
+    assert conv["state"] == state.HUMAN_TAKEOVER
+    assert fake.calls == []

@@ -45,6 +45,13 @@ class RecordingTms:
     def shipment(self, awb):
         return tms.Result(200, {"status": "in_transit", "timeline": []}, 1, True)
 
+    def serviceable(self, pincode):
+        # The real sandbox refuses 110001 and the 9xxxxx range, so the harness
+        # does too: a stub that says yes to everything would hide the filter.
+        return tms.Result(200, {"pincode": pincode, "valid": True,
+                                "serviceable": not (pincode.startswith("9")
+                                                    or pincode == "110001")}, 1, True)
+
     def _w(self, name, awb, payload, key):
         self.calls.append({"action": name, "awb": awb, "payload": payload})
         return tms.Result(200, {"ok": True}, 1, True)
