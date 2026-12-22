@@ -1,0 +1,176 @@
+"""The conversation state machine.
+
+A conversation is one dict. This file owns the states and the events that move
+between them. Which event to fire is decided in policy.py.
+
+No IO here: no clock, no network, no database. Anything that needs today's date
+takes it as an argument.
+"""
+
+# --- active states --------------------------------------------------------
+
+INGESTED = "INGESTED"
+ELIGIBILITY = "ELIGIBILITY"
+OPENING_SENT = "OPENING_SENT"
+AWAITING_REPLY = "AWAITING_REPLY"
+CLASSIFY = "CLASSIFY"
+COLLECT = "COLLECT"
+CONFIRM = "CONFIRM"
+WRITE_PENDING = "WRITE_PENDING"
+WRITE_RECONCILED = "WRITE_RECONCILED"
+REMINDER_SENT = "REMINDER_SENT"
+HUMAN_TAKEOVER = "HUMAN_TAKEOVER"
+
+# --- end states -----------------------------------------------------------
+
+REATTEMPT = "reattempt"
+ADDRESS_UPDATE = "address_update"
+PREPAID = "prepaid"
+RTO = "rto"
+OPT_OUT = "opt_out"
+NO_REPLY = "no_reply"
+CLOSE_POLITELY = "close_politely"
+REDIRECT = "redirect"
+NO_PROMISE = "no_promise"
+
+# Set by ELIGIBILITY before any message goes out. Never scored: it is the
+# reason we stayed quiet, not something the customer did.
+SUPPRESSED = "suppressed"
+
+# The write-back allowlist. Nothing outside this dict may touch the TMS, which
+# is what protects the safety and no-promise cases at the same time.
+WRITES = {
+    REATTEMPT: "/shipments/{awb}/reattempt",
+    ADDRESS_UPDATE: "/shipments/{awb}/address",
+    PREPAID: "/shipments/{awb}/payment-mode",
+    RTO: "/shipments/{awb}/rto",
+    OPT_OUT: "/shipments/{awb}/opt-out",
+}
+
+END_STATES = tuple(WRITES) + (NO_REPLY, CLOSE_POLITELY, REDIRECT, NO_PROMISE,
+                              SUPPRESSED)
+
+# Outcomes that finish the conversation, versus the two a later message may
+# supersede. `redirect` and `no_promise` stay open on purpose.
+FINAL = (REATTEMPT, ADDRESS_UPDATE, PREPAID, RTO, OPT_OUT, NO_REPLY,
+         CLOSE_POLITELY, SUPPRESSED)
+SUPERSEDABLE = (REDIRECT, NO_PROMISE)
+
+# --- transitions ----------------------------------------------------------
+# state -> event -> next state. A missing event is an illegal move, and that is
+# deliberate: it means the caller skipped a guard.
+
+TRANSITIONS = {
+    INGESTED: {
+        "ingest": ELIGIBILITY,
+    },
+    ELIGIBILITY: {
+        "eligible": OPENING_SENT,
+        "suppress": SUPPRESSED,
+    },
+    OPENING_SENT: {
+        "opened": AWAITING_REPLY,
+    },
+    AWAITING_REPLY: {
+        "customer_message": CLASSIFY,
+        "reminder_due": REMINDER_SENT,
+        "handoff": HUMAN_TAKEOVER,
+    },
+    CLASSIFY: {
+        "needs_slots": COLLECT,
+        "resolved": None,  # replaced below by the chosen end state
+        "handoff": HUMAN_TAKEOVER,
+    },
+    COLLECT: {
+        "need_more": COLLECT,
+        "slots_valid": CONFIRM,
+        "handoff": HUMAN_TAKEOVER,
+    },
+    CONFIRM: {
+        "confirmed": WRITE_PENDING,
+        "unconfirmed": COLLECT,
+        "handoff": HUMAN_TAKEOVER,
+    },
+    WRITE_PENDING: {
+        "write_attempted": WRITE_RECONCILED,
+    },
+    WRITE_RECONCILED: {
+        "reconciled": None,
+        "ambiguous": HUMAN_TAKEOVER,
+    },
+    REMINDER_SENT: {
+        "customer_message": CLASSIFY,
+        "no_reply": NO_REPLY,
+        "handoff": HUMAN_TAKEOVER,
+    },
+    HUMAN_TAKEOVER: {
+        "resume": AWAITING_REPLY,
+    },
+}
+
+# Every active state can be handed to the desk.
+for _s in (INGESTED, ELIGIBILITY, OPENING_SENT, AWAITING_REPLY, CLASSIFY,
+           COLLECT, CONFIRM, WRITE_PENDING, WRITE_RECONCILED, REMINDER_SENT):
+    TRANSITIONS[_s].setdefault("handoff", HUMAN_TAKEOVER)
+
+
+class IllegalTransition(Exception):
+    """Raised when a state/event pair is not in the table."""
+
+
+def new(conversation_id, awb, ndr_id, reason_code, language):
+    """A fresh conversation, sitting in INGESTED."""
+    return {
+        "conversation_id": conversation_id,
+        "awb": awb,
+        "ndr_id": ndr_id,
+        "reason_code": reason_code,
+        "language": language,
+        "state": INGESTED,
+        "outcome": None,
+        "slots": {},
+        "writes": [],
+        "timeline": [],
+    }
+
+
+def advance(conv, event, at, **data):
+    """Apply one event. Returns a new dict; the input is not modified."""
+    state = conv["state"]
+    if state in END_STATES:
+        raise IllegalTransition(f"{state} is an end state; nothing follows it")
+    table = TRANSITIONS.get(state)
+    if table is None:
+        raise IllegalTransition(f"unknown state {state!r}")
+    if event not in table:
+        raise IllegalTransition(f"{event!r} is not legal in {state}")
+
+    nxt = table[event]
+    out = dict(conv)
+    out["timeline"] = conv["timeline"] + [
+        {"at": at, "event": event, "from": state, "to": nxt or "(end)", **data}
+    ]
+
+    if nxt is None:
+        outcome = data.get("outcome")
+        if outcome not in END_STATES:
+            raise IllegalTransition(
+                f"event {event!r} ends the conversation but got outcome {outcome!r}"
+            )
+        out["state"] = outcome
+        out["outcome"] = outcome
+    else:
+        out["state"] = nxt
+        if nxt in END_STATES:
+            out["outcome"] = nxt
+    return out
+
+
+def is_final(conv):
+    """True when nothing more can happen without a human releasing it."""
+    return conv["state"] in FINAL
+
+
+def may_write(conv):
+    """The only question that matters before touching the TMS."""
+    return conv["state"] in WRITES
