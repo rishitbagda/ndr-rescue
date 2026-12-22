@@ -140,7 +140,7 @@ def is_money_ask(text):
 
 # --- pincode --------------------------------------------------------------
 
-_PINCODE_CUE = ("pincode", "pin code", "pin no", "पिनकोड", "பின்கோடு")
+_PINCODE_CUE = ("pincode", "pin code", "pin no", "pin ", "पिनकोड", "பின்கோடு")
 
 
 def pincodes(text):
@@ -187,6 +187,27 @@ def rejected_pincode(text):
     return None
 
 
+_ADDRESS_CUE = (
+    "flat", "house", "plot", "floor", "sector", "building", "apartment",
+    "near", "paas", "lane", "cross", "nagar", "colony",
+    "पता", "मकान", "फ्लैट", "पास", "पिनकोड",
+    "முகவரி", "வீடு", "அருகில்", "பின்கோடு",
+)
+
+
+def looks_like_address(text):
+    """True when a message is plausibly an address, judged without a model.
+
+    A reason code of ADDRESS_ISSUE means the next turn should be an address, but
+    the customer might instead refuse the parcel, so the text still has to look
+    like one before we stop sending it anywhere.
+    """
+    low = text.lower()
+    if any(cue in low for cue in _ADDRESS_CUE):
+        return True
+    return any(len(p) == 6 for p in pincodes(text))
+
+
 def parse_address(text):
     """Read an address turn here, without the model.
 
@@ -200,7 +221,8 @@ def parse_address(text):
         out["pincode"] = found[-1]
 
     low = text.lower()
-    for cue in ("near ", "nearby ", "ke paas", "pas ", "के पास", "அருகில்"):
+    for cue in ("landmark ", "landmark:", "near ", "nearby ", "ke paas",
+                "ke pass", "ke bagal", " pas ", "के पास", "அருகில்", "அடையாளம்"):
         index = low.find(cue)
         if index >= 0:
             tail = text[index + len(cue):].lstrip(" :,-")
@@ -210,13 +232,21 @@ def parse_address(text):
                 out["landmark"] = landmark[:60]
             break
 
-    head = text.split(",")[0].strip()
-    if head and not any(cue in head.lower() for cue in ("address", "पता", "முகவரி")):
-        out["house"] = head[:80]
-    elif len(text.split(",")) > 1:
-        second = text.split(",")[1].strip()
-        if second:
-            out["house"] = second[:80]
+    # The house number is the segment that says it is one. Taking the first
+    # segment gets "The address is wrong. Flat 302" instead of "Flat 302".
+    for segment in text.split(","):
+        low = segment.lower()
+        for cue in ("flat", "house", "plot", "b-", "h.no", "no."):
+            index = low.find(cue)
+            if index >= 0:
+                out["house"] = segment[index:].strip()[:80]
+                break
+        if "house" in out:
+            break
+    if "house" not in out:
+        head = text.split(",")[0].strip()
+        if head:
+            out["house"] = head[:80]
     return out
 
 

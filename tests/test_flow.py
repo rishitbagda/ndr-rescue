@@ -265,3 +265,37 @@ def test_a_refusal_gets_one_clarifying_turn_before_a_return(monkeypatch, st):
     conv, _ = flow.handle(conv, "Yes, correct", AT, st, fake, TODAY)
     assert conv["state"] == state.RTO
     assert fake.calls[0][0] == "rto"
+
+
+ADDRESS_NDR = dict(NDR, reason_code="ADDRESS_ISSUE")
+
+
+def test_an_address_turn_never_reaches_the_model(monkeypatch, st):
+    """The brief makes this legal, so it is asserted rather than described."""
+    fake = FakeTms()
+    conv, _ = flow.start(ADDRESS_NDR, AT, st, fake, TODAY)
+    say(monkeypatch, "address_update", {})
+
+    calls = []
+    real = flow.extract.classify
+
+    def watched(text, today, language="en", **kw):
+        calls.append(text)
+        return real(text, today, language, **kw)
+
+    monkeypatch.setattr(flow.extract, "classify", watched)
+    conv, messages = flow.handle(
+        conv, "The address is wrong. Flat 302, Shanti Apartments, Sector 21, "
+              "near SBI ATM, pincode 560038", AT, st, fake, TODAY)
+
+    # The reason code says an address is expected, so the model is not called
+    # at all: not even to work out that this is an address.
+    assert calls == []
+    assert conv["slots"]["pincode"] == "560038"
+    assert "SBI ATM" in conv["slots"]["landmark"]
+    assert "Flat 302" in conv["slots"]["house"]
+
+    calls.clear()
+    conv, messages = flow.handle(conv, "Haan sahi hai", AT, st, fake, TODAY)
+    assert calls == [], "the confirmation turn went to the model"
+    assert fake.calls and fake.calls[0][0] == "address"

@@ -184,7 +184,14 @@ def handle(conv, text, at, store, tms, today):
             return conv, [reply.render("ask_date", conv["language"])]
 
     # An address turn is read here, never by the model. Legal, not preferential.
-    if conv.get("intent") == state.ADDRESS_UPDATE:
+    # The reason code tells us an address is expected; the text has to look like
+    # one before we stop sending it anywhere, because the customer may have
+    # changed their mind instead.
+    address_expected = (
+        conv.get("intent") == state.ADDRESS_UPDATE
+        or conv.get("reason_code") == "ADDRESS_ISSUE"
+    )
+    if address_expected and policy.looks_like_address(text):
         conv["slots"] = {**conv["slots"], **policy.parse_address(text)}
         return collect(conv, state.ADDRESS_UPDATE, at, store, tms, today)
 
