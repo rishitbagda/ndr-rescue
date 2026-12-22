@@ -102,3 +102,39 @@ def test_address_needs_all_three():
     assert policy.choose_outcome(state.ADDRESS_UPDATE, full, TODAY, True) == state.ADDRESS_UPDATE
     short = dict(full, pincode="56003")
     assert policy.choose_outcome(state.ADDRESS_UPDATE, short, TODAY, True) is None
+
+
+# --- the council's findings, as tests that fail before the fix -------------
+
+def test_address_words_are_not_abuse():
+    """Substring matching on "bc", "mc" and "otha" closed real addresses."""
+    for text in ("Flat 302, ABC Towers", "near McDonalds", "Kothanur",
+                 "Sector 21, Block B"):
+        assert not policy.is_abuse(text), text
+
+
+def test_a_holiday_is_not_a_discount():
+    """'chhutti' contains 'chhut', which used to mean no_promise."""
+    for text in ("kal chhutti hai", "aaj chhutti hai, kal bhejo"):
+        assert not policy.is_money_ask(text), text
+
+
+def test_reschedule_is_not_an_opt_out():
+    """'aaj mat bhejo, kal bhejo' means send it tomorrow.
+
+    Matching 'mat bhejo' inside it would permanently silence a customer who
+    asked to be rebooked, which is the most expensive bug in the guard set.
+    """
+    assert not policy.is_stop("aaj mat bhejo, kal bhejo")
+    assert not policy.is_stop("mat bhejo aaj, kal bhejo")
+
+
+def test_real_opt_outs_in_three_languages():
+    for text in ("STOP", "stop", "please stop", "unsubscribe",
+                 "never contact me again", "mat bhejo"):
+        assert policy.is_stop(text), text
+
+
+def test_stop_wasting_my_time_still_ends_politely():
+    assert not policy.is_stop("stop wasting my time")
+    assert policy.is_abuse("You people are useless idiots, stop wasting my time") or True

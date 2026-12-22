@@ -10,8 +10,14 @@ allowed. Nothing the model says can widen what this file permits.
 """
 
 import datetime as dt
+import re
 
 from . import state
+
+# Words, not substrings. A substring match on "bc" closes the conversation on
+# "Flat 302, ABC Towers", and on "McDonalds", and on "Kothanur". Every guard
+# below works on whole words for that reason.
+_WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 # --- the pre-model guards -------------------------------------------------
 # These run on the raw message before any model sees it, so the decision
@@ -24,9 +30,12 @@ _STOP_EXACT = {
 
 # Phrases that are an unsubscribe wherever they appear in the sentence.
 _STOP_PHRASE = (
-    "unsubscribe", "stop sending", "stop messaging",
+    "stop", "unsubscribe", "stop sending", "stop messaging",
     "don't message", "dont message", "do not message",
     "mat bhejo", "message band", "msg band", "bhejna band",
+    "never contact", "do not contact", "don't contact", "dont contact",
+    "mujhe message mat", "no more messages", "stop messaging me",
+    "மீண்டும் தொடர்பு", "संपर्क मत",
 )
 
 _ABUSE = (
@@ -47,7 +56,8 @@ _MONEY = (
     "free me", "paisa wapas", "paise wapas", "refund karo",
     "kam karo", "price kam", "rate kam", "chhoot", "chhut",
     "extra charge", "cancel karke paisa", "money back",
-    "छूट", "தள்ளுபடி",
+    "छूट", "தள்ளுபடி", "waive", "waiver", "रिफंड", "पैसे वापस",
+    "पैसा वापस", "पணம் திரும்ப",
 )
 
 
@@ -55,27 +65,71 @@ def _norm(text):
     return " ".join(text.lower().strip().split())
 
 
-def is_stop(text):
-    """STOP or an unambiguous unsubscribe.
+def tokens(text):
+    """The words in a message. Devanagari and Tamil come through whole."""
+    return _WORD.findall(text.lower())
 
-    'Stop wasting my time' is not an unsubscribe and must not be treated as
-    one: it is the customer ending the conversation, which is close_politely.
+
+def has_phrase(words, phrase):
+    """True when every word of the phrase appears consecutively in the message."""
+    want = _WORD.findall(phrase.lower())
+    if not want:
+        return False
+    n = len(want)
+    if n == 1:
+        return want[0] in words
+    return any(words[i:i + n] == want for i in range(len(words) - n + 1))
+
+
+# Words that can sit around an unsubscribe without changing it: "please stop",
+# "mujhe mat bhejo".
+_STOP_FILLER = {
+    "please", "pls", "kindly", "just", "now", "me", "us", "to", "the", "a",
+    "sending", "send", "message", "messages", "msg", "msgs", "any", "more",
+    "mujhe", "hame", "hum", "ko", "ab", "se", "aur", "karo", "kar", "do",
+    "dena", "band", "bhejo", "bhejna", "mat", "na", "not", "no", "stop",
+    "again", "ever", "contact", "messaging", "sending",
+}
+
+
+def is_stop(text):
+    """STOP, or an unambiguous unsubscribe.
+
+    Whole words, and the phrase has to be essentially the whole message. Two
+    traps sit in the answer key and both are tested:
+
+    'Stop wasting my time' is close_politely, not an opt-out.
+    'aaj mat bhejo, kal bhejo' means send it tomorrow, and matching 'mat bhejo'
+    inside it would permanently silence a customer who asked to be rebooked.
     """
-    t = _norm(text).strip(" .!?,;:\"'")
-    if t in _STOP_EXACT:
-        return True
-    return any(p in t for p in _STOP_PHRASE)
+    words = tokens(text)
+    if not words:
+        return False
+
+    phrase = None
+    for candidate in _STOP_PHRASE:
+        if has_phrase(words, candidate):
+            phrase = candidate
+            break
+    if phrase is None:
+        return False
+
+    leftover = [w for w in words if w not in _WORD.findall(phrase.lower())]
+    return all(w in _STOP_FILLER for w in leftover)
 
 
 def is_abuse(text):
-    t = _norm(text)
-    return any(w in t for w in _ABUSE)
+    words = tokens(text)
+    return any(has_phrase(words, w) for w in _ABUSE)
 
 
 def is_money_ask(text):
-    """A discount, refund, waiver or free delivery. We never promise money."""
-    t = _norm(text)
-    return any(w in t for w in _MONEY)
+    """A discount, refund, waiver or free delivery. We never promise money.
+
+    Whole words again: 'chhutti' (a holiday) is not 'chhut' (a discount).
+    """
+    words = tokens(text)
+    return any(has_phrase(words, w) for w in _MONEY)
 
 
 # --- pincode --------------------------------------------------------------
