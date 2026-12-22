@@ -312,6 +312,10 @@ def finish(conv, outcome, at, store, tms):
 
 def write(conv, at, store, tms):
     """Save the key, then call. Never the other way round."""
+    if not state.may_write(conv):
+        raise state.IllegalTransition(
+            f"refusing to write from {conv['state']}: not at the write point"
+        )
     outcome = conv["outcome"]
     action = WRITE_ACTION[outcome]
     payload = build_payload(conv)

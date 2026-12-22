@@ -54,6 +54,11 @@ END_STATES = tuple(WRITES) + (NO_REPLY, CLOSE_POLITELY, REDIRECT, NO_PROMISE,
 # supersede. `redirect` and `no_promise` stay open on purpose.
 FINAL = (REATTEMPT, ADDRESS_UPDATE, PREPAID, RTO, OPT_OUT, NO_REPLY,
          CLOSE_POLITELY, SUPPRESSED)
+
+# The outcomes that end a conversation without a write. Every other end state
+# is reachable only through WRITE_PENDING, which is what stops a classification
+# from becoming a delivery re-attempt on its own.
+NO_WRITE_OUTCOMES = (REDIRECT, NO_PROMISE, CLOSE_POLITELY, NO_REPLY, SUPPRESSED)
 SUPERSEDABLE = (REDIRECT, NO_PROMISE)
 
 # --- transitions ----------------------------------------------------------
@@ -169,6 +174,14 @@ def advance(conv, event, at, **data):
             raise IllegalTransition(
                 f"event {event!r} ends the conversation but got outcome {outcome!r}"
             )
+        # A write-eligible outcome may not be reached by resolving straight from
+        # CLASSIFY: it has to pass through WRITE_PENDING, where the key is saved
+        # and the customer has confirmed. Otherwise a single model intent would
+        # book a courier.
+        if event == "resolved" and outcome not in NO_WRITE_OUTCOMES:
+            raise IllegalTransition(
+                f"{outcome} writes to the TMS, so it must go through WRITE_PENDING"
+            )
         out["state"] = outcome
         out["outcome"] = outcome
     else:
@@ -201,5 +214,10 @@ def is_final(conv):
 
 
 def may_write(conv):
-    """The only question that matters before touching the TMS."""
-    return conv["state"] in WRITES
+    """The only question that matters before touching the TMS.
+
+    True at exactly one point: WRITE_PENDING, where the key has been saved and
+    the write is about to go out. It used to return True only after the
+    conversation had already finished, which is the opposite of its name.
+    """
+    return conv["state"] == WRITE_PENDING
