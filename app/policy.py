@@ -140,16 +140,15 @@ def is_money_ask(text):
 
 # --- pincode --------------------------------------------------------------
 
-def pincodes(text):
-    """Standalone 5- or 6-digit numbers in the message.
+_PINCODE_CUE = ("pincode", "pin code", "pin no", "पिनकोड", "பின்கோடு")
 
-    A 5-digit pincode is the truncated case the answer key scores, so the
-    caller needs to see it rather than silently drop it.
-    """
+
+def pincodes(text):
+    """Standalone 5- or 6-digit runs, ASCII digits only."""
     found = []
     digits = ""
     for ch in text + " ":
-        if ch.isdigit():
+        if ch in "0123456789":
             digits += ch
         else:
             if len(digits) in (5, 6):
@@ -159,16 +158,66 @@ def pincodes(text):
 
 
 def valid_pincode(pin):
-    """Six digits. Serviceability is checked by the TMS, not here."""
-    return isinstance(pin, str) and len(pin) == 6 and pin.isdigit()
+    """Six ASCII digits. Serviceability is checked by the TMS, not here.
+
+    isdigit() alone accepts Devanagari digits, and a pincode of १२३४५६ would
+    then be written to the delivery system.
+    """
+    return isinstance(pin, str) and len(pin) == 6 and pin.isascii() and pin.isdigit()
 
 
 def rejected_pincode(text):
-    """A 5-digit pincode in the message, if the customer sent one."""
-    for p in pincodes(text):
-        if len(p) == 5:
-            return p
+    """A truncated pincode the customer actually meant as a pincode.
+
+    A bare 5-digit run is usually a house number: "Flat 10245, Sector 21,
+    560038" has a perfectly good pincode in it. So a 5-digit run only counts
+    when the message says the word, or when it is the last number and there is
+    no six-digit run to prefer.
+    """
+    found = pincodes(text)
+    fives = [p for p in found if len(p) == 5]
+    sixes = [p for p in found if len(p) == 6]
+    if not fives:
+        return None
+    low = text.lower()
+    if any(cue in low for cue in _PINCODE_CUE):
+        return fives[0]
+    if not sixes and found[-1] == fives[-1]:
+        return fives[-1]
     return None
+
+
+def parse_address(text):
+    """Read an address turn here, without the model.
+
+    The brief makes this legal rather than preferential: no customer address in
+    a third-party AI log. Masking Hindi and Tamil addresses reliably is its own
+    project, so the safe version is not to send them at all.
+    """
+    out = {}
+    found = [p for p in pincodes(text) if len(p) == 6]
+    if found:
+        out["pincode"] = found[-1]
+
+    low = text.lower()
+    for cue in ("near ", "nearby ", "ke paas", "pas ", "के पास", "அருகில்"):
+        index = low.find(cue)
+        if index >= 0:
+            tail = text[index + len(cue):].lstrip(" :,-")
+            landmark = tail.split(",")[0].strip()
+            landmark = landmark.replace("pincode", "").replace("पिनकोड", "").strip()
+            if landmark:
+                out["landmark"] = landmark[:60]
+            break
+
+    head = text.split(",")[0].strip()
+    if head and not any(cue in head.lower() for cue in ("address", "पता", "முகவரி")):
+        out["house"] = head[:80]
+    elif len(text.split(",")) > 1:
+        second = text.split(",")[1].strip()
+        if second:
+            out["house"] = second[:80]
+    return out
 
 
 # --- dates and slots ------------------------------------------------------
