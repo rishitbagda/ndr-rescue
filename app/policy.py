@@ -9,6 +9,8 @@ The model's job is to read a sentence. This file's job is to decide what is
 allowed. Nothing the model says can widen what this file permits.
 """
 
+import datetime as dt
+
 from . import state
 
 # --- the pre-model guards -------------------------------------------------
@@ -117,7 +119,15 @@ _HORIZON_DAYS = 3  # today, +1, +2, +3
 
 
 def valid_date(d, today):
-    """Within today..today+3, and not a Sunday."""
+    """Within today..today+3, and not a Sunday.
+
+    Accepts an ISO string or a date, because the slot arrives as JSON.
+    """
+    if isinstance(d, str):
+        try:
+            d = dt.date.fromisoformat(d)
+        except ValueError:
+            return False
     if d is None:
         return False
     delta = (d - today).days
