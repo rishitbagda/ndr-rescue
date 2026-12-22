@@ -43,10 +43,10 @@ OPENINGS = {
 
 TEXT = {
     "ask_date": {
-        "en": "Which day works? Today, tomorrow, or the day after.",
-        "hinglish": "Kaun sa din theek hai? Aaj, kal, ya parso.",
-        "hi": "कौन सा दिन ठीक है? आज, कल, या परसों।",
-        "ta": "எந்த நாள் வசதி? இன்று, நாளை, அல்லது நாளை மறுநாள்.",
+        "en": "Which day works? Today up to three days from now.",
+        "hinglish": "Kaun sa din theek hai? Aaj se teen din tak.",
+        "hi": "कौन सा दिन ठीक है? आज से तीन दिन तक।",
+        "ta": "எந்த நாள் வசதி? இன்று முதல் மூன்று நாட்களுக்குள்.",
     },
     "ask_slot": {
         "en": "Morning, afternoon or evening?",
@@ -121,10 +121,10 @@ TEXT = {
         "ta": "சரி. ஆர்டரை விற்பனையாளருக்கு திருப்பி அனுப்புகிறோம்.",
     },
     "done_optout": {
-        "en": "You won't get any more messages from us about this order.",
-        "hinglish": "Is order ke baare mein aapko aur message nahi aayega.",
-        "hi": "इस ऑर्डर के बारे में आपको और संदेश नहीं आएगा।",
-        "ta": "இந்த ஆர்டர் பற்றி இனி செய்தி வராது.",
+        "en": "Done. You won't get any more messages from us.",
+        "hinglish": "Theek hai. Ab aapko hamari taraf se aur koi message nahi aayega.",
+        "hi": "ठीक है। अब आपको हमारी ओर से और कोई संदेश नहीं आएगा।",
+        "ta": "சரி. இனி எங்களிடமிருந்து எந்த செய்தியும் வராது.",
     },
     "decline_money": {
         "en": "I can't offer a discount or a refund, but I can book another delivery attempt or return the order. Which would you prefer?",
@@ -181,9 +181,10 @@ def render(key, language, **kw):
 
 
 def opening(reason_code, language, **kw):
+    """The first message. The fallback is formatted too, or the customer gets a
+    literal {brand}."""
     if reason_code not in OPENINGS:
-        return OPENINGS["CUSTOMER_NOT_REACHABLE"].get(language) or \
-            OPENINGS["CUSTOMER_NOT_REACHABLE"]["en"]
+        reason_code = "CUSTOMER_NOT_REACHABLE"
     return render(reason_code, language, **kw)
 
 

@@ -28,7 +28,7 @@ INTENTS = (
 
 SLOTS = ("date", "slot", "house", "landmark", "pincode", "consent")
 
-_PHONE = re.compile(r"\+?\d[\d\s-]{8,}\d")
+_PHONE = re.compile(r"\+?\d[\d\s.-]{8,}\d")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 
 
@@ -99,7 +99,13 @@ def _parse(raw):
             value = raw_slots.get(key)
             if value in (None, "", False):
                 continue
-            slots[key] = value
+            # Types matter: a landmark sent as a list passes a truthiness check
+            # and then gets interpolated into a message to the customer.
+            if key == "consent":
+                if isinstance(value, bool):
+                    slots[key] = value
+            elif isinstance(value, str):
+                slots[key] = value.strip()
 
     out = {"intent": intent, "slots": slots}
     if data.get("language") in ("en", "hinglish", "hi", "ta"):
@@ -126,13 +132,13 @@ def classify(text, today, language="en", client=None, model=None):
     }
 
     own = client is None
-    if own:
-        client = httpx.Client(
-            base_url=os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
-            headers={"Authorization": f"Bearer {os.environ.get('LLM_API_KEY', '')}"},
-            timeout=float(os.environ.get("LLM_TIMEOUT_SECONDS", "12")),
-        )
     try:
+        if own:
+            client = httpx.Client(
+                base_url=os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
+                headers={"Authorization": f"Bearer {os.environ.get('LLM_API_KEY', '')}"},
+                timeout=float(os.environ.get("LLM_TIMEOUT_SECONDS", "12")),
+            )
         response = client.post("/chat/completions", json=payload)
         response.raise_for_status()
         raw = response.json()["choices"][0]["message"]["content"]
