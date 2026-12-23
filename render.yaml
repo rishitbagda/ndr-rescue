@@ -17,6 +17,9 @@ services:
         value: https://api.openai.com/v1
       - key: LLM_MODEL
         value: gpt-4o-mini
-      # Set these in the Render dashboard, never in the repo.
+      # Both are prompted for when the Blueprint is created, and live only in
+      # Render. Neither ever goes into the repo or into a chat.
+      - key: DATABASE_URL
+        sync: false
       - key: LLM_API_KEY
         sync: false
