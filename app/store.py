@@ -136,3 +136,9 @@ class Store:
         return self.conn.execute(
             "SELECT 1 FROM suppressed WHERE phone=?", (phone,)
         ).fetchone() is not None
+
+    # --- health -----------------------------------------------------------
+
+    def ping(self):
+        """A real query, so a health check also keeps a free database awake."""
+        return self.conn.execute("SELECT 1").fetchone() is not None

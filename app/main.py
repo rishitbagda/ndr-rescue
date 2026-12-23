@@ -21,7 +21,22 @@ from . import flow, state, store as store_module, tms as tms_module
 app = FastAPI(title="NDR rescue")
 
 DB_PATH = os.environ.get("DB_PATH", "rescue.db")
-store = store_module.Store(DB_PATH)
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+
+def make_store():
+    """Postgres when the host gives us a URL, SQLite otherwise.
+
+    The two files have the same methods, so nothing above this line knows which
+    one it got. Tests never set DATABASE_URL and stay offline.
+    """
+    if DATABASE_URL:
+        from .pg import PgStore
+        return PgStore(DATABASE_URL)
+    return store_module.Store(DB_PATH)
+
+
+store = make_store()
 
 # Per-key clients, so each key keeps its own rate-limit window. Held in memory
 # on purpose: an API key must not end up in the database or a log line.
@@ -124,7 +139,13 @@ def send_message(conversation_id: str, body: MessageIn):
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    """Touches the database on purpose: a free Postgres project pauses after a
+    week of no activity, and a health check is the cheapest way to keep it awake."""
+    try:
+        store.ping()
+    except Exception:
+        return {"ok": False, "db": "unreachable"}
+    return {"ok": True, "db": "ok"}
 
 
 # --- optional: the webhook the TMS can push to ----------------------------

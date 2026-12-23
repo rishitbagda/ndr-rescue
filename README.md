@@ -38,7 +38,7 @@ five minutes. Everything else is plumbing around them.
     pip install -r requirements.txt
     pytest -q
 
-No network, no database, no API key needed. 39 tests, under a second.
+No network, no database, no API key needed. 54 tests, under a second.
 
 ## Scoring it
 
