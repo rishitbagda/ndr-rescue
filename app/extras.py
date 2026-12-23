@@ -573,7 +573,7 @@ def stage_for(key):
         return "Reading it back"
     if key.startswith("done_"):
         return "Closing, by outcome"
-    if key in ("bad_pincode", "not_serviceable"):
+    if key in ("bad_pincode", "not_serviceable", "clarify"):
         return "When the answer is not usable"
     if key == "reminder":
         return "Silence"

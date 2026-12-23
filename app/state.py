@@ -149,6 +149,7 @@ def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone="", 
         # The question the machine last put to the customer, as the reply key it
         # rendered. A date word only counts as an answer to "ask_date".
         "asked": "",
+        "clarified": False,
         "intent": None,
         "awaiting_confirm": False,
         "slots": {},

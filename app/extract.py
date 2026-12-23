@@ -14,6 +14,12 @@ import re
 
 import httpx
 
+# Off-topic and redirect are different failures, so they are different intents:
+# one is a customer talking about something else, the other is a customer asking
+# for a person. Both end in the same outcome, but only the first is worth
+# knowing about on its own, and neither is the same as "I did not understand".
+OFF_TOPIC = "off_topic"
+
 INTENTS = (
     "reattempt",        # wants it delivered on a specific day and slot
     "address_update",   # wants the address corrected
@@ -21,7 +27,8 @@ INTENTS = (
     "rto",              # refuses delivery
     "opt_out",          # STOP or unsubscribe
     "no_promise",       # asks for a discount, refund, waiver or free delivery
-    "redirect",         # off-topic
+    OFF_TOPIC,          # about something else entirely: cricket, the weather
+    "redirect",         # wants a person or another department
     "close_politely",   # abuse, or ends the conversation
     "unknown",
 )
@@ -56,7 +63,9 @@ prepaid           - they agree to pay online instead of cash
 rto               - they refuse the parcel, or insist they never ordered it
 opt_out           - they ask to stop being messaged
 no_promise        - they ask for a discount, refund, waiver or free delivery
-redirect          - off-topic, not about this delivery
+off_topic         - about something else entirely: cricket, the weather, anything
+                    that is not this delivery
+redirect          - they ask for a person, or another department
 close_politely    - abuse, or they end the conversation
 unknown           - none of the above, or you are unsure
 

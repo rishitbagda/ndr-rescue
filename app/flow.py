@@ -244,13 +244,21 @@ def handle(conv, text, at, store, tms, today):
         conv = state.advance(conv, "ask", at, why="confirm the return")
         store.save(conv, at)
         return conv, [reply.render("confirm_rto", conv["language"])]
-    if intent == state.REDIRECT:
+    if intent in (state.REDIRECT, extract.OFF_TOPIC):
         return finish(conv, state.REDIRECT, at, store, tms)
     if intent in (state.OPT_OUT, state.CLOSE_POLITELY, state.NO_PROMISE):
         return finish(conv, intent, at, store, tms)
 
-    # Unknown: say nothing clever, hand to a human.
-    conv = state.advance(conv, "handoff", at, why="unclassified message")
+    # Unknown: one clarifying question, then a human. Once per conversation, so
+    # a customer is never asked the same thing twice, and never for a message a
+    # guard already caught: the guards return before this line.
+    if not conv.get("clarified"):
+        conv["clarified"] = True
+        conv = state.advance(conv, "ask", at, why="clarify an unclassified message")
+        store.save(conv, at)
+        return conv, [reply.render("clarify", conv["language"])]
+
+    conv = state.advance(conv, "handoff", at, why="still unclassified")
     store.save(conv, at)
     return conv, [reply.render("unsure", conv["language"])]
 

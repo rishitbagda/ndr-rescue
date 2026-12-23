@@ -150,6 +150,12 @@ TEXT = {
         "hi": "आपके {brand} ऑर्डर के बारे में एक जाँच। अभी भी डिलीवरी चाहिए?",
         "ta": "உங்கள் {brand} ஆர்டர் பற்றி ஒரு நினைவூட்டல். இப்போதும் டெலிவரி வேண்டுமா?",
     },
+    "clarify": {
+        "en": "Sorry, I did not follow that. Is this about your delivery? I can book another attempt or return the order.",
+        "hinglish": "Maaf kijiye, samajh nahi aaya. Yeh aapki delivery ke baare mein hai? Main dobara delivery book kar sakta hoon ya order wapas kar sakta hoon.",
+        "hi": "क्षमा कीजिए, समझ नहीं आया। यह आपकी डिलीवरी के बारे में है? मैं दोबारा डिलीवरी बुक कर सकता हूँ या ऑर्डर वापस कर सकता हूँ।",
+        "ta": "மன்னிக்கவும், புரியவில்லை. இது உங்கள் டெலிவரி பற்றியதா? மீண்டும் டெலிவரி பதிவு செய்யலாம் அல்லது ஆர்டரை திருப்பி அனுப்பலாம்.",
+    },
     "unsure": {
         "en": "Noted. I'm confirming that and will come back to you.",
         "hinglish": "Note kar liya. Confirm karke aapko batata hoon.",

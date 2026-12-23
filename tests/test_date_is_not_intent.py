@@ -78,9 +78,10 @@ def test_a_cricket_question_does_not_become_a_reattempt(monkeypatch, st, fake):
     conv, _ = flow.start(NDR, AT, st, fake, TODAY)
     conv, messages = flow.handle(conv, "आज मैच कौन जीता?", AT, st, fake, TODAY)
 
-    assert messages == [reply.render("unsure", conv["language"])]
+    assert messages == [reply.render("clarify", conv["language"])]
     assert messages != [reply.render("ask_slot", conv["language"])]
-    assert conv["state"] == state.HUMAN_TAKEOVER
+    assert conv["state"] == state.AWAITING_REPLY
+    assert conv["clarified"] is True
     assert conv["slots"] == {}, "the stray date must not stay in the conversation"
     assert fake.calls == []
 
