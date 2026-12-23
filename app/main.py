@@ -140,12 +140,18 @@ def send_message(conversation_id: str, body: MessageIn):
 @app.get("/health")
 def health():
     """Touches the database on purpose: a free Postgres project pauses after a
-    week of no activity, and a health check is the cheapest way to keep it awake."""
+    week of no activity, and a health check is the cheapest way to keep it awake.
+
+    It also names the backend, because a 200 is not enough. With DATABASE_URL
+    unset the app silently falls back to SQLite in /tmp, which on the host means
+    a service that looks healthy and loses every conversation on the next
+    restart. Seeing "sqlite" in production is the bug, not the reassurance.
+    """
     try:
         store.ping()
     except Exception:
-        return {"ok": False, "db": "unreachable"}
-    return {"ok": True, "db": "ok"}
+        return {"ok": False, "db": "unreachable", "store": store.backend}
+    return {"ok": True, "db": "ok", "store": store.backend}
 
 
 # --- optional: the webhook the TMS can push to ----------------------------

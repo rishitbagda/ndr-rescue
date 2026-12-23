@@ -48,6 +48,8 @@ WRITE_COLUMNS = ("key", "awb", "action", "payload", "status", "attempts", "respo
 
 
 class PgStore:
+    backend = "postgres"
+
     """One connection per operation. The host's pooler makes that cheap, and it
     means a dropped connection is never a stale handle in a long-lived object."""
 
