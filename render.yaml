@@ -15,10 +15,13 @@ services:
         value: https://d2fx6o52qv8n2b.cloudfront.net
       - key: DB_PATH
         value: /tmp/rescue.db
+      # Gemini through its OpenAI-compatible endpoint: free tier, and Helium is
+      # the model Google positions for high-volume work. Neon, the frontier one,
+      # is not on the free tier.
       - key: LLM_BASE_URL
-        value: https://api.openai.com/v1
+        value: https://generativelanguage.googleapis.com/v1beta/openai/
       - key: LLM_MODEL
-        value: gpt-4o-mini
+        value: gemini-helium
       # Both are prompted for when the Blueprint is created, and live only in
       # Render. Neither ever goes into the repo or into a chat.
       - key: DATABASE_URL

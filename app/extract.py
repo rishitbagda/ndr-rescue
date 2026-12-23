@@ -140,6 +140,15 @@ def classify(text, today, language="en", client=None, model=None):
                 timeout=float(os.environ.get("LLM_TIMEOUT_SECONDS", "12")),
             )
         response = client.post("/chat/completions", json=payload)
+        if response.status_code == 400 and "response_format" in payload:
+            # Not every OpenAI-compatible provider accepts response_format.
+            # Asking for JSON in the prompt is weaker, but a classification that
+            # fails is worth nothing, and _parse still rejects anything malformed.
+            retry = {k: v for k, v in payload.items() if k != "response_format"}
+            retry["messages"] = payload["messages"] + [
+                {"role": "user", "content": "Reply with the JSON object only."}
+            ]
+            response = client.post("/chat/completions", json=retry)
         response.raise_for_status()
         raw = response.json()["choices"][0]["message"]["content"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
