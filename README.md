@@ -73,6 +73,7 @@ them able to write to the delivery system:
 
     GET /conversations   every conversation in the store, newest first
     GET /guards          the nine nasty cases, run against the real code
+    GET /export.csv      the same list as CSV, streamed, allowlisted columns
 
 The TMS key comes from the request and is held in memory only: it is never
 written to the database or to a log line, because the brief makes that a legal

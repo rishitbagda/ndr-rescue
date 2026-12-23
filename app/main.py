@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from . import extras, flow, state, store as store_module, tms as tms_module
+from . import extras, flow, policy, state, store as store_module, tms as tms_module
 
 app = FastAPI(title="NDR rescue")
 app.include_router(extras.router)
@@ -160,23 +160,21 @@ def health():
 # --- the page a human opens -----------------------------------------------
 
 
-def payload_of(row):
-    """The stored conversation, for the two fields the table does not carry.
-
-    A payload that will not parse still gets its row: the page shows what is in
-    the store, and a broken row is something to see, not to hide.
-    """
-    try:
-        return json.loads(row["payload"])
-    except (KeyError, TypeError, ValueError):
-        return {}
-
-
 def last_message(conv):
-    """The last thing either side said. The opening message counts, so a
-    conversation that never got a reply still shows what was sent."""
+    """The last thing either side said, with the two things a page open to
+    anyone must not show taken out.
+
+    A phone number is masked. A message that reads as an address is replaced
+    entirely: the address turn is the one message a customer sends that is their
+    home, and no masking of it is reliable enough to be worth the risk.
+    """
     messages = conv.get("last_messages") or []
-    return messages[-1] if messages else "(nothing sent yet)"
+    if not messages:
+        return "(nothing sent yet)"
+    text = messages[-1]
+    if policy.looks_like_address(text):
+        return "[address message, not shown]"
+    return text
 
 
 def render_conversations(rows):
@@ -197,19 +195,19 @@ def render_conversations(rows):
                    "<th>Brand</th><th>State</th><th>Last message</th>"
                    "<th>Updated</th></tr></thead>\n<tbody>\n")
         for row in rows:
-            conv = payload_of(row)
+            conv = extras.payload_of(row)
             outcome = row.get("outcome")
             out.append(
                 "<tr>"
-                f'<td class="id">{extras.esc(row.get("conversation_id"))}</td>'
-                f'<td class="id">{extras.esc(row.get("awb"))}</td>'
-                f'<td>{extras.esc(conv.get("brand") or "-")}</td>'
-                f'<td>{extras.esc(row.get("state"))}'
+                f'<td class="id">{extras.cell(row.get("conversation_id"))}</td>'
+                f'<td class="id">{extras.cell(row.get("awb"))}</td>'
+                f'<td>{extras.cell(conv.get("brand") or "-")}</td>'
+                f'<td>{extras.cell(row.get("state"))}'
                 + (f' <span class="outcome">{extras.esc(outcome)}</span>'
                    if outcome else "")
                 + "</td>"
-                f'<td class="msg">{extras.esc(last_message(conv))}</td>'
-                f'<td class="time">{extras.esc(row.get("updated_at"))}</td>'
+                f'<td class="msg">{extras.cell(last_message(conv))}</td>'
+                f'<td class="time">{extras.cell(row.get("updated_at"))}</td>'
                 "</tr>\n"
             )
         out.append("</tbody>\n</table>\n</div>\n")

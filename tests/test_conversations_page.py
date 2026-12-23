@@ -48,3 +48,22 @@ def test_the_newest_conversation_comes_first(client):
     saved(st, "NDR-NEW", "AWB-NEW", "2026-12-23T19:30:00", "newer")
     body = api.get("/conversations").text
     assert body.index("NDR-NEW") < body.index("NDR-OLD")
+
+
+def test_a_phone_number_in_a_message_is_masked(client):
+    api, st = client
+    saved(st, "NDR3", "AWB3", "2026-12-23T19:00:00",
+          "Call me on 9167021521 before coming")
+    body = api.get("/conversations").text
+    assert "9167021521" not in body
+    assert "********21" in body
+
+
+def test_an_address_message_is_not_shown(client):
+    api, st = client
+    saved(st, "NDR4", "AWB4", "2026-12-23T19:00:00",
+          "Flat 302, Green Park, near the temple, 110016")
+    body = api.get("/conversations").text
+    assert "Green Park" not in body
+    assert "110016" not in body
+    assert "[address message, not shown]" in body

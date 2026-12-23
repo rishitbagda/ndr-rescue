@@ -13,11 +13,15 @@ No JavaScript and no templates package. Every page is a string, and every value
 that came from a customer goes through esc() first.
 """
 
+import csv
 import datetime as dt
+import json
 import html
+import io
+import re
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 
 from . import extract, policy, state
 
@@ -70,7 +74,8 @@ def esc(value):
 
 def nav(here):
     """One line of links, so a page is never a dead end."""
-    items = (("Conversations", "/conversations"), ("Guards", "/guards"))
+    items = (("Conversations", "/conversations"), ("Guards", "/guards"),
+             ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
     return '<p class="nav">' + " &middot; ".join(links) + "</p>\n"
@@ -86,6 +91,44 @@ def store():
     main imports this module."""
     from . import main
     return main.store
+
+
+def payload_of(row):
+    """The stored conversation, for the fields the table does not carry.
+
+    A payload that will not parse still gets its row: a page shows what is in
+    the store, and a broken row is something to see, not to hide.
+    """
+    try:
+        return json.loads(row["payload"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
+_PHONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
+
+
+def mask_phones(text):
+    """A phone number, cut down to its last two digits.
+
+    extract.mask() is the model's guard and rewrites anything that looks
+    numeric, timestamps included, so it is the wrong tool for a page. This one
+    only touches a run that is ten to thirteen digits long, which is what an
+    Indian mobile number is.
+    """
+    def replace(match):
+        digits = re.sub(r"\D", "", match.group(0))
+        if not 10 <= len(digits) <= 13:
+            return match.group(0)
+        return "*" * (len(digits) - 2) + digits[-2:]
+
+    return _PHONE.sub(replace, "" if text is None else str(text))
+
+
+def cell(value):
+    """A table cell: masked, then escaped. In that order, so a masked digit
+    cannot be escaped into something a browser renders differently."""
+    return esc(mask_phones(value))
 
 
 # --- the guards -----------------------------------------------------------
@@ -257,3 +300,42 @@ def guards(case: str = ""):
         if chosen:
             return render_guards([run_case(chosen[0])], single=True)
     return render_guards([run_case(c) for c in GUARDS])
+
+
+# --- the export -----------------------------------------------------------
+# Columns are an allowlist, not whatever the payload happens to hold: the payload
+# carries the customer's phone number and the address slots, and a bulk download
+# is the easiest way for those to leave the building.
+
+CSV_COLUMNS = ("conversation_id", "awb", "brand", "state", "outcome",
+               "language", "updated")
+
+
+def csv_line(values):
+    buffer = io.StringIO()
+    csv.writer(buffer).writerow(values)
+    return buffer.getvalue()
+
+
+@router.get("/export.csv")
+def export_csv():
+    """Every conversation as CSV, a row at a time.
+
+    Streamed rather than built in memory: the store is the only thing that knows
+    how many rows there are, and the answer should not have to fit in a string
+    first. The row count is bounded by the same recent() the page uses.
+    """
+    def rows():
+        yield csv_line(CSV_COLUMNS)
+        for row in store().recent():
+            conv = payload_of(row)
+            values = (row.get("conversation_id"), row.get("awb"),
+                      conv.get("brand") or "", row.get("state"),
+                      row.get("outcome") or "", conv.get("language") or "",
+                      row.get("updated_at"))
+            yield csv_line([mask_phones(value) for value in values])
+
+    return StreamingResponse(
+        rows(), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="conversations.csv"'},
+    )
