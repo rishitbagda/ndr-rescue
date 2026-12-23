@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS suppressed (
 """
 
 WRITE_COLUMNS = ("key", "awb", "action", "payload", "status", "attempts", "response")
+CONVERSATION_COLUMNS = ("conversation_id", "awb", "state", "outcome", "payload",
+                        "updated_at")
 
 
 class PgStore:
@@ -105,6 +107,19 @@ class PgStore:
             (conversation_id,), fetch="one",
         )
         return json.loads(row[0]) if row else None
+
+    def recent(self, limit=200):
+        """The newest conversations first, for the read-only page.
+
+        Same columns and the same shape as the SQLite one, so the page does not
+        know which store it is reading.
+        """
+        rows = self._run(
+            f"SELECT {', '.join(CONVERSATION_COLUMNS)} FROM conversations "
+            "ORDER BY updated_at DESC, conversation_id LIMIT %s",
+            (limit,), fetch="all",
+        )
+        return [dict(zip(CONVERSATION_COLUMNS, row)) for row in rows]
 
     # --- writes -----------------------------------------------------------
 

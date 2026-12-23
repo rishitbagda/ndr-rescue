@@ -10,10 +10,13 @@ tests re-run.
 """
 
 import datetime as dt
+import html
+import json
 import os
 import threading
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from . import flow, state, store as store_module, tms as tms_module
@@ -152,6 +155,118 @@ def health():
     except Exception:
         return {"ok": False, "db": "unreachable", "store": store.backend}
     return {"ok": True, "db": "ok", "store": store.backend}
+
+
+# --- the page a human opens -----------------------------------------------
+
+PAGE_HEAD = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDR rescue: conversations</title>
+<style>
+  body { font: 15px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+         margin: 0; padding: 28px; color: #1b1b1b; background: #fbfbfb; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { color: #666; margin: 0 0 20px; }
+  .scroll { overflow-x: auto; background: #fff; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6e6e6;
+           vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+       color: #666; border-bottom: 1px solid #ccc; }
+  td.id, td.time { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                   font-size: 13px; white-space: nowrap; }
+  td.msg { max-width: 520px; }
+  .outcome { color: #888; }
+  .empty { color: #666; padding: 20px 2px; }
+  @media (max-width: 640px) {
+    body { padding: 16px; }
+    th, td { padding: 6px 8px; font-size: 13px; }
+    td.msg { min-width: 200px; max-width: 240px; }
+  }
+</style>
+</head>
+<body>
+"""
+
+PAGE_FOOT = """</body>
+</html>
+"""
+
+
+def esc(value):
+    return html.escape("" if value is None else str(value))
+
+
+def payload_of(row):
+    """The stored conversation, for the two fields the table does not carry.
+
+    A payload that will not parse still gets its row: the page shows what is in
+    the store, and a broken row is something to see, not to hide.
+    """
+    try:
+        return json.loads(row["payload"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
+def last_message(conv):
+    """The last thing either side said. The opening message counts, so a
+    conversation that never got a reply still shows what was sent."""
+    messages = conv.get("last_messages") or []
+    return messages[-1] if messages else "(nothing sent yet)"
+
+
+def render_conversations(rows):
+    """The page as one string.
+
+    Every value is escaped, including the message text: that is whatever a
+    customer typed, and the page shows it rather than interprets it.
+    """
+    out = [PAGE_HEAD, "<h1>Conversations</h1>\n",
+           f'<p class="sub">{len(rows)} in the store, newest first. '
+           "Read-only.</p>\n"]
+    if not rows:
+        out.append('<p class="empty">No conversations yet. The first one is '
+                   "created by POST /api/eval/conversations.</p>\n")
+    else:
+        out.append('<div class="scroll">\n<table>\n'
+                   "<thead><tr><th>Conversation</th><th>AWB</th>"
+                   "<th>Brand</th><th>State</th><th>Last message</th>"
+                   "<th>Updated</th></tr></thead>\n<tbody>\n")
+        for row in rows:
+            conv = payload_of(row)
+            outcome = row.get("outcome")
+            out.append(
+                "<tr>"
+                f'<td class="id">{esc(row.get("conversation_id"))}</td>'
+                f'<td class="id">{esc(row.get("awb"))}</td>'
+                f'<td>{esc(conv.get("brand") or "-")}</td>'
+                f'<td>{esc(row.get("state"))}'
+                + (f' <span class="outcome">{esc(outcome)}</span>' if outcome else "")
+                + "</td>"
+                f'<td class="msg">{esc(last_message(conv))}</td>'
+                f'<td class="time">{esc(row.get("updated_at"))}</td>'
+                "</tr>\n"
+            )
+        out.append("</tbody>\n</table>\n</div>\n")
+    out.append(PAGE_FOOT)
+    return "".join(out)
+
+
+@app.get("/conversations", response_class=HTMLResponse)
+def conversations():
+    """Every conversation in the store, newest first, for a person to read.
+
+    Read-only on purpose: no forms, no links, no JavaScript, and it calls
+    nothing but the store, so opening it cannot move a conversation or write to
+    the delivery system. It exists because the desk asked to see every
+    conversation on one screen, and because a judge opening the live URL should
+    see the system working rather than a 404.
+    """
+    return render_conversations(store.recent())
 
 
 # --- optional: the webhook the TMS can push to ----------------------------

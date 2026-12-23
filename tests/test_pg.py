@@ -54,3 +54,13 @@ def test_idempotency_key_survives_a_restart(st):
 def test_suppression(st):
     st.suppress("9000000001", "asked to stop", AT)
     assert st.is_suppressed("9000000001")
+
+
+def test_recent_lists_the_newest_first(st):
+    from app import state
+    old = state.new("PGRECENT-OLD", "AWB-OLD", "NDR-OLD", "ADDRESS_ISSUE", "en")
+    new = state.new("PGRECENT-NEW", "AWB-NEW", "NDR-NEW", "ADDRESS_ISSUE", "en")
+    st.save(old, "2026-12-23T09:00:00+05:30")
+    st.save(new, "2026-12-23T10:00:00+05:30")
+    ids = [row["conversation_id"] for row in st.recent()]
+    assert ids.index("PGRECENT-NEW") < ids.index("PGRECENT-OLD")

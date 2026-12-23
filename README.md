@@ -68,6 +68,10 @@ The two endpoints the evaluator calls:
     POST /api/eval/conversations          {"awb": "...", "tms_api_key": "..."}
     POST /api/eval/conversations/{id}/messages   {"text": "..."}
 
+And one page for a person: `GET /conversations` lists every conversation in the
+store, newest first, with its state and last message. Read-only, no auth, no
+JavaScript, and it calls nothing but the store.
+
 The TMS key comes from the request and is held in memory only: it is never
 written to the database or to a log line, because the brief makes that a legal
 requirement.

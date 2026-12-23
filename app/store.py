@@ -86,6 +86,21 @@ class Store:
         ).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def recent(self, limit=200):
+        """The newest conversations first, for the read-only page.
+
+        The payload comes back as the text that was stored rather than parsed.
+        The page needs the brand and the last message, and both live inside it,
+        so this file stays a store and not a view.
+        """
+        rows = self.conn.execute(
+            "SELECT conversation_id, awb, state, outcome, payload, updated_at "
+            "FROM conversations "
+            "ORDER BY updated_at DESC, conversation_id LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     # --- writes -----------------------------------------------------------
 
     def reserve(self, awb, action, payload, at):
