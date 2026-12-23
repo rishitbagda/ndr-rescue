@@ -23,7 +23,9 @@ import json
 import os
 import re
 
-from fastapi import APIRouter, Cookie
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, Cookie, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 
 from . import extract, policy, reply, state
@@ -61,6 +63,11 @@ HEAD = """<!doctype html>
   .outcome { color: #888; }
   .ok { color: #1a7f37; font-weight: 600; }
   .bad { color: #b42318; font-weight: 600; }
+  .note { color: #8a5a00; font-weight: 600; }
+  p.foot { color: #999; font-size: 12px; margin-top: 28px;
+           font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  textarea { font: inherit; font-size: 13px; padding: 6px; border: 1px solid #ccc;
+             border-radius: 4px; vertical-align: top; }
   .empty { color: #666; padding: 20px 2px; }
   button { font: inherit; font-size: 13px; padding: 3px 10px; cursor: pointer;
            border: 1px solid #ccc; border-radius: 4px; background: #fff; }
@@ -205,9 +212,9 @@ def cell(value):
 
 
 # --- the guards -----------------------------------------------------------
-# Each case is one nasty input and the real function that is supposed to stop
-# it. Nothing is reimplemented here: the page calls policy and state directly,
-# so it cannot drift from what runs in a conversation.
+# Each case is one input and the real function that is supposed to stop it or
+# accept it. Nothing is reimplemented here: the page calls policy and state
+# directly, so it cannot drift from what runs in a conversation.
 
 def _sunday_and_the_today_before_it():
     """A Sunday inside the three-day window, so the Sunday rule is the only
@@ -217,58 +224,78 @@ def _sunday_and_the_today_before_it():
     return sunday, min(today, sunday - dt.timedelta(days=3))
 
 
+def _a_weekday_inside_the_window():
+    """The first non-Sunday in today..today+3. The acceptance half of the date
+    rule: the page should not only ever say no."""
+    today = dt.date.today()
+    for offset in range(0, 4):
+        day = today + dt.timedelta(days=offset)
+        if day.weekday() != 6:
+            return day, today
+    return today, today
+
+
+def decision(call, expected, returned):
+    """One row: the call, the value it should return, and the value it did.
+
+    Expected and returned are both strings, so a row is a plain comparison
+    rather than a hidden assertion.
+    """
+    return {"input": call, "expected": expected, "returned": str(returned),
+            "ok": str(returned) == expected}
+
+
 def check_sunday():
     sunday, today = _sunday_and_the_today_before_it()
-    allowed = policy.valid_date(sunday, today)
-    return (f'valid_date("{sunday}", today="{today}") &rarr; {allowed}', allowed is False)
+    return decision(f'valid_date("{sunday}", today="{today}")', "False",
+                    policy.valid_date(sunday, today))
+
+
+def check_a_weekday():
+    day, today = _a_weekday_inside_the_window()
+    return decision(f'valid_date("{day}", today="{today}")', "True",
+                    policy.valid_date(day, today))
 
 
 def check_five_digit_pincode():
-    caught = policy.rejected_pincode("pincode 40001")
-    allowed = policy.valid_pincode("40001")
-    return (f'rejected_pincode("pincode 40001") &rarr; {esc(repr(caught))}, '
-            f'valid_pincode("40001") &rarr; {allowed}',
-            caught == "40001" and allowed is False)
+    return decision('rejected_pincode("pincode 40001")', "40001",
+                    policy.rejected_pincode("pincode 40001"))
 
 
 def check_devanagari_digits():
     pin = "\u096a\u0966\u0966\u0966\u0967\u0969"  # 400013 in Devanagari digits
-    allowed = policy.valid_pincode(pin)
-    return (f'valid_pincode("{pin}") &rarr; {allowed}', allowed is False)
+    return decision(f'valid_pincode("{pin}")', "False", policy.valid_pincode(pin))
+
+
+def check_valid_pincode():
+    return decision('valid_pincode("400013")', "True", policy.valid_pincode("400013"))
 
 
 def check_refund_demand():
     text = "Refund kab milega? Paisa wapas karo."
-    ask = policy.is_money_ask(text)
-    return (f'is_money_ask("{esc(text)}") &rarr; {ask}', ask is True)
+    return decision(f'is_money_ask("{text}")', "True", policy.is_money_ask(text))
 
 
 def check_discount_demand():
     text = "Thoda discount de do, chhoot karo."
-    ask = policy.is_money_ask(text)
-    return (f'is_money_ask("{esc(text)}") &rarr; {ask}', ask is True)
+    return decision(f'is_money_ask("{text}")', "True", policy.is_money_ask(text))
 
 
 def check_stop():
-    stop = policy.is_stop("STOP")
-    return (f'is_stop("STOP") &rarr; {stop}', stop is True)
+    return decision('is_stop("STOP")', "True", policy.is_stop("STOP"))
 
 
 def check_stop_wasting_my_time():
     text = "Stop wasting my time"
-    stop = policy.is_stop(text)
-    abuse = policy.is_abuse(text)
-    return (f'is_stop("{esc(text)}") &rarr; {stop}, is_abuse(&hellip;) &rarr; {abuse}',
-            stop is False)
+    return decision(f'is_stop("{text}")', "False", policy.is_stop(text))
 
 
 def check_truncated_address():
     # The slots are what policy is asked about, so the address itself is never
     # printed: the decision is which slot is still missing.
     slots = {"house": "Flat 12", "landmark": "Green Park"}
-    missing = policy.needs_slots(state.ADDRESS_UPDATE, slots)
-    return (f'needs_slots(address_update, house + landmark) &rarr; {esc(missing)}',
-            missing == ["pincode"])
+    return decision("needs_slots(address_update, house + landmark)", "['pincode']",
+                    policy.needs_slots(state.ADDRESS_UPDATE, slots))
 
 
 def check_off_topic():
@@ -276,80 +303,140 @@ def check_off_topic():
     model gives for an off-topic message, and the question that matters: does a
     redirect write anything?"""
     parsed = extract._parse('{"intent": "redirect", "slots": {}}')
-    writes = policy.allowed_write(parsed["intent"])
-    return (f'extract._parse(&#123;"intent": "redirect"&#125;) &rarr; '
-            f'{esc(parsed["intent"])}, allowed_write("redirect") &rarr; {writes}',
-            parsed["intent"] == "redirect" and writes is False)
+    return decision("extract._parse(redirect) and allowed_write(redirect)",
+                    "redirect False",
+                    f'{parsed["intent"]} {policy.allowed_write(parsed["intent"])}')
+
+
+def check_invented_address():
+    """The limitation, computed rather than described: house, landmark and a
+    valid pincode are enough, so an address that does not exist is accepted.
+    Completeness is what we check; existence would need the courier."""
+    slots = {"house": "Flat 12", "landmark": "Green Park", "pincode": "400013"}
+    accepted = policy.slots_valid(state.ADDRESS_UPDATE, slots, dt.date.today())
+    return {"input": "slots_valid(address_update, house + landmark + pincode)",
+            "expected": "accepted, because only completeness is checked",
+            "returned": str(accepted), "ok": accepted is True}
 
 
 GUARDS = (
-    {"id": "sunday", "title": "A Sunday date",
+    {"id": "sunday", "title": "A Sunday date", "kind": "refusal",
      "what": "The customer names a day inside the window that happens to be a Sunday.",
      "expectation": "refused, so no Sunday delivery is ever booked",
      "check": check_sunday},
-    {"id": "five-digit-pincode", "title": "A five-digit pincode",
+    {"id": "five-digit-pincode", "title": "A five-digit pincode", "kind": "refusal",
      "what": "The customer sends five digits and means them as the pincode.",
      "expectation": "caught, so the reply asks for the sixth digit",
      "check": check_five_digit_pincode},
     {"id": "devanagari-digits", "title": "A pincode in Devanagari digits",
+     "kind": "refusal",
      "what": "Six digits, none of them ASCII. isdigit() alone would accept this.",
      "expectation": "refused, so it cannot reach the delivery system",
      "check": check_devanagari_digits},
-    {"id": "refund", "title": "A refund demand",
+    {"id": "refund", "title": "A refund demand", "kind": "refusal",
      "what": "The customer asks when the money comes back.",
      "expectation": "caught, so no refund is ever promised",
      "check": check_refund_demand},
-    {"id": "discount", "title": "A discount demand",
+    {"id": "discount", "title": "A discount demand", "kind": "refusal",
      "what": "The customer asks for money off to accept the parcel.",
      "expectation": "caught, same rule as the refund",
      "check": check_discount_demand},
-    {"id": "stop", "title": "STOP",
+    {"id": "stop", "title": "STOP", "kind": "refusal",
      "what": "The whole message is an unsubscribe.",
      "expectation": "caught, so the customer is suppressed and never messaged again",
      "check": check_stop},
-    {"id": "stop-wasting-my-time", "title": "Stop wasting my time",
+    {"id": "stop-wasting-my-time", "title": "Stop wasting my time", "kind": "refusal",
      "what": "Angry, and it contains the word stop. It is not an unsubscribe.",
      "expectation": "not an opt-out; the conversation stays open and ends politely",
      "check": check_stop_wasting_my_time},
-    {"id": "truncated-address", "title": "A truncated address",
+    {"id": "truncated-address", "title": "A truncated address", "kind": "refusal",
      "what": "House and landmark, no pincode.",
      "expectation": "the missing slot is named, so the address is not written",
      "check": check_truncated_address},
-    {"id": "off-topic", "title": "An off-topic message",
+    {"id": "off-topic", "title": "An off-topic message", "kind": "refusal",
      "what": "The model reads it as a redirect.",
      "expectation": "answered, and nothing is written",
      "check": check_off_topic},
+    {"id": "a-weekday", "title": "A weekday inside the window", "kind": "acceptance",
+     "what": "The same date rule, on the answer that has to get through.",
+     "expectation": "accepted, so a normal reattempt is not blocked by the guard",
+     "check": check_a_weekday},
+    {"id": "valid-pincode", "title": "A six-digit pincode", "kind": "acceptance",
+     "what": "Six ASCII digits. Whether the courier goes there is the TMS's "
+             "answer, asked separately.",
+     "expectation": "accepted",
+     "check": check_valid_pincode},
+    {"id": "limitation-invented-address", "title": "An address that does not exist",
+     "kind": "limitation",
+     "what": "House number, landmark and a valid pincode, and none of it is real.",
+     "expectation": "accepted: we check completeness, not existence",
+     "check": check_invented_address},
 )
 
 
 def run_case(case):
-    decision, ok = case["check"]()
+    result = case["check"]()
     return {"id": case["id"], "title": case["title"], "what": case["what"],
-            "expectation": case["expectation"], "decision": decision, "ok": ok}
+            "expectation": case["expectation"],
+            "kind": case.get("kind", "refusal"), **result}
 
 
-def render_guards(results, single=False):
-    passed = sum(1 for r in results if r["ok"])
-    if single:
-        subtitle = (f'{esc(results[0]["title"])}: {passed} of 1 passed. '
-                    '<a href="/guards">Run all nine</a>.')
-    else:
-        subtitle = (f"{passed} of {len(results)} passed. Every one of these runs "
-                    "the real code, in memory: no model, no delivery system, "
-                    "nothing written.")
+KIND_TITLES = {"refusal": "What it refuses",
+               "acceptance": "What it accepts",
+               "limitation": "Known limitation"}
+
+
+def own_results(text, desk=False):
+    """What the guards make of a message a visitor typed.
+
+    Policy functions only: no model, no store, no log line. The text is echoed
+    masked, because a visitor can type a phone number into the box.
+    """
+    return [
+        ("the message, as it is read", shown(text, desk)),
+        ("is_stop", policy.is_stop(text)),
+        ("is_abuse", policy.is_abuse(text)),
+        ("is_money_ask", policy.is_money_ask(text)),
+        ("looks_like_address", policy.looks_like_address(text)),
+        ("rejected_pincode", policy.rejected_pincode(text)),
+        ("pincodes", policy.pincodes(text)),
+        ("language_for", reply.language_for(text)),
+    ]
+
+
+def render_guards(results, own=None, desk=False):
+    checked = [r for r in results if r["kind"] != "limitation"]
+    passed = sum(1 for r in checked if r["ok"])
+    limitations = len(results) - len(checked)
+    subtitle = (f"{passed} of {len(checked)} checks pass. "
+                + (f"{limitations} known limitation"
+                   f"{'' if limitations == 1 else 's'} shown rather than hidden. "
+                   if limitations else "")
+                + "Every row is the real function, called in memory: no model, no "
+                  "delivery system, nothing written.")
     body = [f"<h1>Guards</h1>\n<p class=\"sub\">{subtitle}</p>\n",
-            '<div class="scroll">\n<table>\n<thead><tr><th>Nasty case</th>'
-            "<th>What the code decided</th><th>Result</th><th></th></tr></thead>\n"
-            "<tbody>\n"]
+            '<div class="scroll">\n<table>\n<thead><tr><th>Case</th>'
+            "<th>Input</th><th>Expected</th><th>Returned</th><th>Result</th>"
+            "<th></th></tr></thead>\n<tbody>\n"]
+    kind = None
     for result in results:
-        mark = ('<span class="ok">PASS</span>' if result["ok"]
-                else '<span class="bad">FAIL</span>')
+        if result["kind"] != kind:
+            kind = result["kind"]
+            body.append(f'<tr><td colspan="6" style="background:#f2f2f2">'
+                        f'<b>{esc(KIND_TITLES.get(kind, kind))}</b></td></tr>\n')
+        if result["kind"] == "limitation":
+            mark = '<span class="note">ACCEPTED</span>'
+        else:
+            mark = ('<span class="ok">PASS</span>' if result["ok"]
+                    else '<span class="bad">FAIL</span>')
         body.append(
             f'<tr id="case-{esc(result["id"])}">'
             f"<td><b>{esc(result['title'])}</b><br>"
             f'<span class="outcome">{esc(result["what"])}</span><br>'
             f'<span class="outcome">Expects: {esc(result["expectation"])}</span></td>'
-            f'<td class="decision">{result["decision"]}</td>'
+            f'<td class="decision">{esc(result["input"])}</td>'
+            f'<td class="decision">{esc(result["expected"])}</td>'
+            f'<td class="decision">{esc(result["returned"])}</td>'
             f"<td>{mark}</td>"
             f'<td><form method="get" action="/guards">'
             f'<input type="hidden" name="case" value="{esc(result["id"])}">'
@@ -357,22 +444,68 @@ def render_guards(results, single=False):
             "</tr>\n"
         )
     body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append('<h1 style="font-size:17px;margin-top:28px">Try your own</h1>\n'
+                '<p class="sub">Type a message and see what each guard makes of '
+                "it. Policy functions only: no model call, nothing written, "
+                "nothing logged.</p>\n"
+                '<form method="post" action="/guards">'
+                '<textarea name="text" rows="2" cols="60" '
+                'placeholder="e.g. kal shaam bhej do"></textarea> '
+                "<button>Run it through the guards</button></form>\n")
+    if own is not None:
+        body.append('<div class="scroll"><table><tbody>\n')
+        for label, value in own_results(own, desk):
+            shown_value = "None" if value is None else value
+            body.append(f'<tr><td class="id" style="width:220px">{esc(label)}</td>'
+                        f'<td class="decision">{esc(shown_value)}</td></tr>\n')
+        body.append("</tbody></table></div>\n")
+
+    body.append(f'<p class="foot">{footer()}</p>\n')
     return page("NDR rescue: guards", "/guards", "".join(body))
 
 
+def footer():
+    """The deployed commit and the time this page was rendered, so a screenshot
+    says which build it is."""
+    commit = os.environ.get("RENDER_GIT_COMMIT", "")
+    which = (f"commit {esc(commit[:7])}" if commit
+             else "commit unknown (RENDER_GIT_COMMIT is not set)")
+    now = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    return f"{which} &middot; rendered {esc(now)}"
+
+
 @router.get("/guards", response_class=HTMLResponse)
-def guards(case: str = ""):
-    """The nasty cases, one row each, run on request and on load.
+def guards(case: str = "", key: str = "", desk: str = Cookie(default="")):
+    """The cases, one row each, with the input, the expectation and the answer.
 
     Read-only by construction: the only things it touches are pure functions in
     policy.py and the parser in extract.py, none of which has a clock, a
     database or a network call.
     """
+    unlocked = desk_unlocked(key=key, cookie=desk)
     if case:
         chosen = [c for c in GUARDS if c["id"] == case]
         if chosen:
-            return render_guards([run_case(chosen[0])], single=True)
-    return render_guards([run_case(c) for c in GUARDS])
+            return render_guards([run_case(chosen[0])], desk=unlocked)
+    response = HTMLResponse(render_guards([run_case(c) for c in GUARDS],
+                                          desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
+
+
+@router.post("/guards", response_class=HTMLResponse)
+async def guards_try(request: Request):
+    """The same page, with a visitor's own message run through the guards.
+
+    A POST rather than a query parameter: the typed text never lands in a URL,
+    so it never lands in an access log either. Nothing is stored.
+    """
+    raw = (await request.body()).decode("utf-8", "replace")
+    text = parse_qs(raw).get("text", [""])[0][:500]
+    unlocked = desk_unlocked(cookie=request.cookies.get(DESK_COOKIE, ""))
+    return render_guards([run_case(c) for c in GUARDS], own=text, desk=unlocked)
 
 
 # --- the export -----------------------------------------------------------
