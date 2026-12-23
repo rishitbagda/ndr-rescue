@@ -23,7 +23,7 @@ import re
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, StreamingResponse
 
-from . import extract, policy, state
+from . import extract, policy, reply, state
 
 router = APIRouter()
 
@@ -34,7 +34,10 @@ HEAD = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
-  body { font: 15px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The customer strings are in Devanagari and Tamil as well as Latin, so the
+     stack names those fonts before falling back to the system default. */
+  body { font: 15px/1.45 -apple-system, "Segoe UI", Roboto, "Noto Sans",
+         "Noto Sans Devanagari", "Noto Sans Tamil", "Nirmala UI", sans-serif;
          margin: 0; padding: 28px; color: #1b1b1b; background: #fbfbfb; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   p.sub { color: #666; margin: 0 0 16px; }
@@ -75,7 +78,7 @@ def esc(value):
 def nav(here):
     """One line of links, so a page is never a dead end."""
     items = (("Conversations", "/conversations"), ("Guards", "/guards"),
-             ("Export CSV", "/export.csv"))
+             ("Templates", "/templates"), ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
     return '<p class="nav">' + " &middot; ".join(links) + "</p>\n"
@@ -339,3 +342,91 @@ def export_csv():
         rows(), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="conversations.csv"'},
     )
+
+
+# --- the customer strings -------------------------------------------------
+# Built from reply.py, not from a list kept here: a string that is added to
+# reply.py shows up on this page whether or not anyone remembers to add it, and
+# a language that is missing shows as the English fallback the customer would
+# actually get.
+
+STAGE_ORDER = ("Opening, by reason code", "Asking for the next slot",
+               "When the answer is not usable", "Reading it back",
+               "Closing, by outcome", "Silence")
+
+
+def stage_for(key):
+    if key.startswith("ask_"):
+        return "Asking for the next slot"
+    if key.startswith("confirm_"):
+        return "Reading it back"
+    if key.startswith("done_"):
+        return "Closing, by outcome"
+    if key in ("bad_pincode", "not_serviceable"):
+        return "When the answer is not usable"
+    if key == "reminder":
+        return "Silence"
+    return "Closing, by outcome"
+
+
+def sample(language):
+    """What goes in the placeholders. The address is the placeholder itself:
+    a page open to anyone should not carry an example that reads like a home."""
+    return {"brand": "Wakefit", "amount": "Rs 399",
+            "date": reply.human_date("2026-12-25", language),
+            "slot": reply.slot_word("evening", language),
+            "address": "[address]", "pincode": "110016"}
+
+
+def template_rows():
+    """Every string reply.py carries, with the stage it belongs to."""
+    rows = [{"stage": "Opening, by reason code", "key": key, "opening": True}
+            for key in reply.OPENINGS]
+    rows += [{"stage": stage_for(key), "key": key, "opening": False}
+             for key in reply.TEXT]
+    return sorted(rows, key=lambda row: STAGE_ORDER.index(row["stage"])
+                  if row["stage"] in STAGE_ORDER else len(STAGE_ORDER))
+
+
+def render_templates():
+    languages = list(reply.LANGUAGES)
+    rows = template_rows()
+    body = [f"<h1>Customer strings</h1>\n",
+            f'<p class="sub">{len(rows)} strings in {len(languages)} languages, '
+            "generated from app/reply.py. The model never writes any of these; "
+            "the placeholders are filled with sample values.</p>\n",
+            '<div class="scroll">\n<table>\n<thead><tr><th>String</th>'
+            + "".join(f"<th>{esc(language)}</th>" for language in languages)
+            + "</tr></thead>\n<tbody>\n"]
+    stage = None
+    for row in rows:
+        if row["stage"] != stage:
+            stage = row["stage"]
+            body.append(f'<tr><td colspan="{len(languages) + 1}" '
+                        f'style="background:#f2f2f2"><b>{esc(stage)}</b></td></tr>\n')
+        cells = []
+        for language in languages:
+            block = reply.OPENINGS[row["key"]] if row["opening"] else reply.TEXT[row["key"]]
+            if row["opening"]:
+                text = reply.opening(row["key"], language, **sample(language))
+            else:
+                text = reply.render(row["key"], language, **sample(language))
+            missing = "" if language in block else ' <span class="outcome">(English)</span>'
+            cells.append(f"<td>{esc(text)}{missing}</td>")
+        body.append(f'<tr id="tpl-{esc(row["key"])}">'
+                    f'<td class="id">{esc(row["key"])}</td>'
+                    + "".join(cells) + "</tr>\n")
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page("NDR rescue: customer strings", "/templates", "".join(body))
+
+
+@router.get("/templates", response_class=HTMLResponse)
+def templates():
+    """Every customer-facing string, side by side by stage.
+
+    No model call and nothing written: it reads reply.py and formats it with
+    sample values. The point is that the strings a customer receives can be read
+    in one place, in every language the system carries, without sending a
+    message to anyone.
+    """
+    return render_templates()

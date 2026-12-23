@@ -73,6 +73,7 @@ them able to write to the delivery system:
 
     GET /conversations   every conversation in the store, newest first
     GET /guards          the nine nasty cases, run against the real code
+    GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
 
 The TMS key comes from the request and is held in memory only: it is never
