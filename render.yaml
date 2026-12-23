@@ -1,5 +1,7 @@
-# Render blueprint. One web service, no database: the state that has to survive
-# a restart is the conversation and its idempotency keys, which live in SQLite.
+# Render blueprint. One web service. The state that has to survive a restart is
+# the conversation and its idempotency keys, and the free plan has no disk, so it
+# lives in Postgres (DATABASE_URL) rather than in a file. SQLite is the fallback
+# when DATABASE_URL is unset, which is what the tests use.
 services:
   - type: web
     name: ndr-rescue
