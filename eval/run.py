@@ -11,6 +11,13 @@ app/extract.py against whatever LLM the environment points at.
 
 What it reports: exact-outcome accuracy, a confusion table, and every failure
 with the turns that produced it. Failures are printed, not hidden.
+
+Accuracy alone hides the difference between the two ways of being wrong. A wrong
+action is a write, or a write outcome, that the label did not ask for: it costs
+the client money and it may not be undoable. A safe handoff is a human taking a
+conversation the label had an answer for: it costs a minute. They are counted
+separately, next to the accuracy, because a change that trades the first for the
+second is an improvement even when the score does not move.
 """
 
 import argparse
@@ -176,26 +183,55 @@ def main():
     right = 0
     confusion = collections.Counter()
     failures = []
+    wrong_actions = []
+    safe_handoffs = []
+    waiting = []
+    write_outcomes = set(state.WRITES)
 
     for index, conv in enumerate(rows):
         got, calls = run_one(conv, index, classify)
         gold = conv["gold"]["action"]
         if got == gold:
             right += 1
-        else:
-            confusion[(gold, got)] += 1
-            failures.append({
-                "id": conv["conversation_id"],
-                "gold": gold,
-                "got": got,
-                "turns": conv["customer_turns"],
-                "writes": [c["action"] for c in calls],
-            })
+            continue
+
+        confusion[(gold, got)] += 1
+        row = {
+            "id": conv["conversation_id"],
+            "gold": gold,
+            "got": got,
+            "turns": conv["customer_turns"],
+            "writes": [c["action"] for c in calls],
+        }
+        failures.append(row)
+
+        # A write that went out, or an outcome that writes, when the label asked
+        # for something else. A write that failed still counts: attempting it was
+        # the mistake.
+        if row["writes"] or got in write_outcomes:
+            wrong_actions.append(row)
+        elif got == state.HUMAN_TAKEOVER:
+            safe_handoffs.append(row)
+        elif got in (state.AWAITING_REPLY, state.REMINDER_SENT):
+            waiting.append(row)
 
     total = len(rows)
     print(f"extractor: {args.extractor}")
     print(f"exact outcome: {right}/{total} = {right / total:.1%}")
+    print(f"wrong actions: {len(wrong_actions):3}   a write, or a write outcome, "
+          "the label did not ask for")
+    print(f"safe handoffs: {len(safe_handoffs):3}   a human took it, where the "
+          "label had an answer")
+    print(f"left waiting:  {len(waiting):3}   the machine asked and the customer "
+          "never answered")
     print()
+
+    if wrong_actions:
+        print(f"wrong actions ({len(wrong_actions)}), most expensive first:")
+        for row in wrong_actions:
+            print(f"  {row['id']} gold={row['gold']} got={row['got']} "
+                  f"writes={row['writes']}")
+        print()
 
     if confusion:
         print("confusion (gold -> got):")
