@@ -1,0 +1,259 @@
+"""The pages a person opens: read-only views of the system.
+
+None of these routes writes to the delivery system, moves a conversation or
+calls the model. They exist because the eval endpoints answer in JSON, and
+someone checking the build by hand should be able to watch the guards hold and
+read the store without a client.
+
+Mounted from main.py, so the app still has one entry point. The store is read
+through main rather than imported from it: main builds the store, and importing
+main here at module level would be a circle.
+
+No JavaScript and no templates package. Every page is a string, and every value
+that came from a customer goes through esc() first.
+"""
+
+import datetime as dt
+import html
+
+from fastapi import APIRouter
+from fastapi.responses import HTMLResponse
+
+from . import extract, policy, state
+
+router = APIRouter()
+
+HEAD = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  body { font: 15px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+         margin: 0; padding: 28px; color: #1b1b1b; background: #fbfbfb; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { color: #666; margin: 0 0 16px; }
+  p.nav { margin: 0 0 22px; font-size: 13px; color: #888; }
+  p.nav a { color: #1a4d8f; text-decoration: none; }
+  p.nav .here { color: #1b1b1b; font-weight: 600; }
+  .scroll { overflow-x: auto; background: #fff; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6e6e6;
+           vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+       color: #666; border-bottom: 1px solid #ccc; }
+  td.id, td.time, td.decision, code { font-family: ui-monospace, SFMono-Regular,
+       Menlo, monospace; font-size: 13px; white-space: nowrap; }
+  td.msg { max-width: 520px; }
+  td.decision { white-space: normal; word-break: break-word; }
+  .outcome { color: #888; }
+  .ok { color: #1a7f37; font-weight: 600; }
+  .bad { color: #b42318; font-weight: 600; }
+  .empty { color: #666; padding: 20px 2px; }
+  button { font: inherit; font-size: 13px; padding: 3px 10px; cursor: pointer;
+           border: 1px solid #ccc; border-radius: 4px; background: #fff; }
+  @media (max-width: 640px) {
+    body { padding: 16px; }
+    th, td { padding: 6px 8px; font-size: 13px; }
+    td.msg { min-width: 200px; max-width: 240px; }
+  }
+</style>
+</head>
+<body>
+"""
+
+
+def esc(value):
+    return html.escape("" if value is None else str(value))
+
+
+def nav(here):
+    """One line of links, so a page is never a dead end."""
+    items = (("Conversations", "/conversations"), ("Guards", "/guards"))
+    links = [f'<span class="here">{label}</span>' if path == here
+             else f'<a href="{path}">{label}</a>' for label, path in items]
+    return '<p class="nav">' + " &middot; ".join(links) + "</p>\n"
+
+
+def page(title, here, body):
+    return (HEAD.replace("__TITLE__", esc(title))
+            + nav(here) + body + "</body>\n</html>\n")
+
+
+def store():
+    """The store main.py built. Imported here, not at module import, because
+    main imports this module."""
+    from . import main
+    return main.store
+
+
+# --- the guards -----------------------------------------------------------
+# Each case is one nasty input and the real function that is supposed to stop
+# it. Nothing is reimplemented here: the page calls policy and state directly,
+# so it cannot drift from what runs in a conversation.
+
+def _sunday_and_the_today_before_it():
+    """A Sunday inside the three-day window, so the Sunday rule is the only
+    reason valid_date refuses it."""
+    today = dt.date.today()
+    sunday = today + dt.timedelta(days=(6 - today.weekday()) % 7)
+    return sunday, min(today, sunday - dt.timedelta(days=3))
+
+
+def check_sunday():
+    sunday, today = _sunday_and_the_today_before_it()
+    allowed = policy.valid_date(sunday, today)
+    return (f'valid_date("{sunday}", today="{today}") &rarr; {allowed}', allowed is False)
+
+
+def check_five_digit_pincode():
+    caught = policy.rejected_pincode("pincode 40001")
+    allowed = policy.valid_pincode("40001")
+    return (f'rejected_pincode("pincode 40001") &rarr; {esc(repr(caught))}, '
+            f'valid_pincode("40001") &rarr; {allowed}',
+            caught == "40001" and allowed is False)
+
+
+def check_devanagari_digits():
+    pin = "\u096a\u0966\u0966\u0966\u0967\u0969"  # 400013 in Devanagari digits
+    allowed = policy.valid_pincode(pin)
+    return (f'valid_pincode("{pin}") &rarr; {allowed}', allowed is False)
+
+
+def check_refund_demand():
+    text = "Refund kab milega? Paisa wapas karo."
+    ask = policy.is_money_ask(text)
+    return (f'is_money_ask("{esc(text)}") &rarr; {ask}', ask is True)
+
+
+def check_discount_demand():
+    text = "Thoda discount de do, chhoot karo."
+    ask = policy.is_money_ask(text)
+    return (f'is_money_ask("{esc(text)}") &rarr; {ask}', ask is True)
+
+
+def check_stop():
+    stop = policy.is_stop("STOP")
+    return (f'is_stop("STOP") &rarr; {stop}', stop is True)
+
+
+def check_stop_wasting_my_time():
+    text = "Stop wasting my time"
+    stop = policy.is_stop(text)
+    abuse = policy.is_abuse(text)
+    return (f'is_stop("{esc(text)}") &rarr; {stop}, is_abuse(&hellip;) &rarr; {abuse}',
+            stop is False)
+
+
+def check_truncated_address():
+    # The slots are what policy is asked about, so the address itself is never
+    # printed: the decision is which slot is still missing.
+    slots = {"house": "Flat 12", "landmark": "Green Park"}
+    missing = policy.needs_slots(state.ADDRESS_UPDATE, slots)
+    return (f'needs_slots(address_update, house + landmark) &rarr; {esc(missing)}',
+            missing == ["pincode"])
+
+
+def check_off_topic():
+    """The model is not called. This is the parser's answer to the reply the
+    model gives for an off-topic message, and the question that matters: does a
+    redirect write anything?"""
+    parsed = extract._parse('{"intent": "redirect", "slots": {}}')
+    writes = policy.allowed_write(parsed["intent"])
+    return (f'extract._parse(&#123;"intent": "redirect"&#125;) &rarr; '
+            f'{esc(parsed["intent"])}, allowed_write("redirect") &rarr; {writes}',
+            parsed["intent"] == "redirect" and writes is False)
+
+
+GUARDS = (
+    {"id": "sunday", "title": "A Sunday date",
+     "what": "The customer names a day inside the window that happens to be a Sunday.",
+     "expectation": "refused, so no Sunday delivery is ever booked",
+     "check": check_sunday},
+    {"id": "five-digit-pincode", "title": "A five-digit pincode",
+     "what": "The customer sends five digits and means them as the pincode.",
+     "expectation": "caught, so the reply asks for the sixth digit",
+     "check": check_five_digit_pincode},
+    {"id": "devanagari-digits", "title": "A pincode in Devanagari digits",
+     "what": "Six digits, none of them ASCII. isdigit() alone would accept this.",
+     "expectation": "refused, so it cannot reach the delivery system",
+     "check": check_devanagari_digits},
+    {"id": "refund", "title": "A refund demand",
+     "what": "The customer asks when the money comes back.",
+     "expectation": "caught, so no refund is ever promised",
+     "check": check_refund_demand},
+    {"id": "discount", "title": "A discount demand",
+     "what": "The customer asks for money off to accept the parcel.",
+     "expectation": "caught, same rule as the refund",
+     "check": check_discount_demand},
+    {"id": "stop", "title": "STOP",
+     "what": "The whole message is an unsubscribe.",
+     "expectation": "caught, so the customer is suppressed and never messaged again",
+     "check": check_stop},
+    {"id": "stop-wasting-my-time", "title": "Stop wasting my time",
+     "what": "Angry, and it contains the word stop. It is not an unsubscribe.",
+     "expectation": "not an opt-out; the conversation stays open and ends politely",
+     "check": check_stop_wasting_my_time},
+    {"id": "truncated-address", "title": "A truncated address",
+     "what": "House and landmark, no pincode.",
+     "expectation": "the missing slot is named, so the address is not written",
+     "check": check_truncated_address},
+    {"id": "off-topic", "title": "An off-topic message",
+     "what": "The model reads it as a redirect.",
+     "expectation": "answered, and nothing is written",
+     "check": check_off_topic},
+)
+
+
+def run_case(case):
+    decision, ok = case["check"]()
+    return {"id": case["id"], "title": case["title"], "what": case["what"],
+            "expectation": case["expectation"], "decision": decision, "ok": ok}
+
+
+def render_guards(results, single=False):
+    passed = sum(1 for r in results if r["ok"])
+    if single:
+        subtitle = (f'{esc(results[0]["title"])}: {passed} of 1 passed. '
+                    '<a href="/guards">Run all nine</a>.')
+    else:
+        subtitle = (f"{passed} of {len(results)} passed. Every one of these runs "
+                    "the real code, in memory: no model, no delivery system, "
+                    "nothing written.")
+    body = [f"<h1>Guards</h1>\n<p class=\"sub\">{subtitle}</p>\n",
+            '<div class="scroll">\n<table>\n<thead><tr><th>Nasty case</th>'
+            "<th>What the code decided</th><th>Result</th><th></th></tr></thead>\n"
+            "<tbody>\n"]
+    for result in results:
+        mark = ('<span class="ok">PASS</span>' if result["ok"]
+                else '<span class="bad">FAIL</span>')
+        body.append(
+            f'<tr id="case-{esc(result["id"])}">'
+            f"<td><b>{esc(result['title'])}</b><br>"
+            f'<span class="outcome">{esc(result["what"])}</span><br>'
+            f'<span class="outcome">Expects: {esc(result["expectation"])}</span></td>'
+            f'<td class="decision">{result["decision"]}</td>'
+            f"<td>{mark}</td>"
+            f'<td><form method="get" action="/guards">'
+            f'<input type="hidden" name="case" value="{esc(result["id"])}">'
+            f"<button>Run</button></form></td>"
+            "</tr>\n"
+        )
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page("NDR rescue: guards", "/guards", "".join(body))
+
+
+@router.get("/guards", response_class=HTMLResponse)
+def guards(case: str = ""):
+    """The nasty cases, one row each, run on request and on load.
+
+    Read-only by construction: the only things it touches are pure functions in
+    policy.py and the parser in extract.py, none of which has a clock, a
+    database or a network call.
+    """
+    if case:
+        chosen = [c for c in GUARDS if c["id"] == case]
+        if chosen:
+            return render_guards([run_case(chosen[0])], single=True)
+    return render_guards([run_case(c) for c in GUARDS])
