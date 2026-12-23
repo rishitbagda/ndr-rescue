@@ -84,6 +84,24 @@ def parse_date(slots):
     return slots
 
 
+def is_reattempt_request(fresh, asked):
+    """Is this message a delivery request, or a sentence with a date in it?
+
+    "Aaj match kaun jeeta?" carries the word for today and is a cricket
+    question. A time of day is a delivery word on its own; a date is not, so a
+    date counts only when the machine has just asked which day, or when the same
+    message also names a slot ("kal shaam").
+
+    This is the machinery's rule, not the classifier's: whatever an extractor
+    returns, a lone date cannot become a re-attempt.
+    """
+    if fresh.get("slot"):
+        return True
+    if not fresh.get("date"):
+        return True
+    return asked == "ask_date"
+
+
 def language_for(ndr):
     customer = ndr.get("customer") or {}
     if customer.get("preferred_language"):
@@ -180,6 +198,7 @@ def handle(conv, text, at, store, tms, today):
             conv["awaiting_confirm"] = False
             conv["slots"] = {}
             conv = state.advance(conv, "reask", at, text=text)
+            conv["asked"] = "ask_date"
             store.save(conv, at)
             return conv, [reply.render("ask_date", conv["language"])]
 
@@ -196,9 +215,15 @@ def handle(conv, text, at, store, tms, today):
         return collect(conv, state.ADDRESS_UPDATE, at, store, tms, today)
 
     result = extract.classify(text, today, conv["language"])
-    conv["slots"] = parse_date({**conv["slots"], **result["slots"]})
+    fresh = parse_date(dict(result["slots"]))
+    conv["slots"] = {**conv["slots"], **fresh}
 
     intent = result["intent"]
+    if intent == state.REATTEMPT and not is_reattempt_request(fresh, conv.get("asked", "")):
+        # The date that came with this message goes with it: it was part of a
+        # sentence about something else.
+        conv["slots"] = {k: v for k, v in conv["slots"].items() if k not in fresh}
+        intent = "unknown"
 
     # Prepaid only exists for a cash-on-delivery shipment. Anything else is a
     # different conversation and goes to a person.
@@ -241,6 +266,7 @@ def collect(conv, intent, at, store, tms, today):
         key = {"date": "ask_date", "slot": "ask_slot", "house": "ask_address",
                "landmark": "ask_address", "pincode": "ask_pincode"}[missing[0]]
         conv = state.advance(conv, "ask", at, slot=missing[0])
+        conv["asked"] = key
         store.save(conv, at)
         return conv, [reply.render(key, conv["language"])]
 
@@ -248,9 +274,10 @@ def collect(conv, intent, at, store, tms, today):
         # Something arrived but it is not acceptable: say exactly what.
         conv = state.advance(conv, "ask", at, why="invalid slots")
         store.save(conv, at)
-        bad = reply.render("bad_pincode", conv["language"]) \
-            if policy.rejected_pincode(str(conv["slots"].get("pincode", ""))) \
-            else reply.render("ask_date", conv["language"])
+        wrong_pin = bool(policy.rejected_pincode(str(conv["slots"].get("pincode", ""))))
+        conv["asked"] = "bad_pincode" if wrong_pin else "ask_date"
+        bad = (reply.render("bad_pincode", conv["language"]) if wrong_pin
+               else reply.render("ask_date", conv["language"]))
         return conv, [bad]
 
     if intent == state.ADDRESS_UPDATE:
@@ -261,6 +288,7 @@ def collect(conv, intent, at, store, tms, today):
     conv = state.advance(conv, "slots_valid", at)
     conv["awaiting_confirm"] = True
     conv = state.advance(conv, "reask", at, why="read back")
+    conv["asked"] = ""
     store.save(conv, at)
     return conv, [readback(conv)]
 
@@ -283,6 +311,7 @@ def check_serviceable(conv, at, store, tms):
     if result.body.get("serviceable") is False:
         conv["slots"].pop("pincode", None)
         conv = state.advance(conv, "ask", at, why="pincode not serviceable")
+        conv["asked"] = "not_serviceable"
         store.save(conv, at)
         return False, (conv, [reply.render("not_serviceable", conv["language"])])
 
