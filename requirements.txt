@@ -1,5 +1,8 @@
 fastapi==0.115.0
 uvicorn==0.32.0
 httpx==0.27.2
-psycopg[binary]==3.2.3
+# Lower bound rather than an exact pin: the host's Python is newer than this
+# project's, and psycopg-binary only publishes wheels for recent releases, so
+# 3.2.3 has nothing to install there.
+psycopg[binary]>=3.2.10,<4
 pytest==8.3.3
