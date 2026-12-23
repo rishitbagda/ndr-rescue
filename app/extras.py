@@ -15,12 +15,15 @@ that came from a customer goes through esc() first.
 
 import csv
 import datetime as dt
-import json
+import hashlib
+import hmac
 import html
 import io
+import json
+import os
 import re
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Cookie
 from fastapi.responses import HTMLResponse, StreamingResponse
 
 from . import extract, policy, reply, state
@@ -32,6 +35,7 @@ HEAD = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
 <title>__TITLE__</title>
 <style>
   /* The customer strings are in Devanagari and Tamil as well as Latin, so the
@@ -94,6 +98,72 @@ def store():
     main imports this module."""
     from . import main
     return main.store
+
+
+# --- the desk key ---------------------------------------------------------
+# The pages carry customer data, so they are masked by default. The desk sees
+# everything, which is what the client's brief asks for, and it proves it holds
+# DESK_KEY. Unset means there is no desk view at all.
+
+DESK_COOKIE = "desk"
+DESK_COOKIE_MAX_AGE = 8 * 60 * 60  # a shift, not a session that never ends
+
+
+def desk_key():
+    return os.environ.get("DESK_KEY", "")
+
+
+def desk_token():
+    """What the cookie holds: derived from the key, so the key itself never goes
+    to a browser."""
+    key = desk_key()
+    if not key:
+        return ""
+    return hmac.new(key.encode(), b"ndr-desk-view", hashlib.sha256).hexdigest()
+
+
+def desk_unlocked(key="", cookie=""):
+    """True when the desk key was presented now, or on an earlier page.
+
+    Constant-time on both paths. A wrong key is not an error: the page just
+    stays masked, so nothing a visitor sees confirms that a key exists.
+    """
+    expected = desk_key()
+    if not expected:
+        return False
+    if key and hmac.compare_digest(key.encode(), expected.encode()):
+        return True
+    token = desk_token()
+    return bool(cookie) and hmac.compare_digest(str(cookie).encode(), token.encode())
+
+
+def set_desk_cookie(response, secure=False):
+    response.set_cookie(DESK_COOKIE, desk_token(), max_age=DESK_COOKIE_MAX_AGE,
+                        httponly=True, samesite="lax", secure=secure, path="/")
+    return response
+
+
+def desk_note(desk):
+    """One line, so a visitor knows which view they are looking at."""
+    if desk:
+        return "Desk view: full phone numbers and address messages."
+    if desk_key():
+        return "Masked view: phone numbers and addresses are hidden."
+    return ("Masked view: phone numbers and addresses are hidden. No desk key is "
+            "configured, so this is the only view.")
+
+
+def shown(value, desk=False):
+    """A value as a page shows it: always escaped, masked unless the desk is
+    unlocked. The masked and unmasked pages are the same template."""
+    return esc(value) if desk else cell(value)
+
+
+def csv_value(value, desk=False):
+    """A CSV cell: masked unless the desk is unlocked. Not escaped, because csv
+    does its own quoting and the file is read by a spreadsheet, not a browser."""
+    text = "" if value is None else str(value)
+    return text if desk else mask_phones(text)
 
 
 def payload_of(row):
@@ -321,13 +391,18 @@ def csv_line(values):
 
 
 @router.get("/export.csv")
-def export_csv():
+def export_csv(key: str = "", desk: str = Cookie(default="")):
     """Every conversation as CSV, a row at a time.
 
     Streamed rather than built in memory: the store is the only thing that knows
     how many rows there are, and the answer should not have to fit in a string
     first. The row count is bounded by the same recent() the page uses.
+
+    The header and the columns are the same in both views; only the masking
+    changes, and only the desk sees the real numbers.
     """
+    unlocked = desk_unlocked(key=key, cookie=desk)
+
     def rows():
         yield csv_line(CSV_COLUMNS)
         for row in store().recent():
@@ -336,12 +411,15 @@ def export_csv():
                       conv.get("brand") or "", row.get("state"),
                       row.get("outcome") or "", conv.get("language") or "",
                       row.get("updated_at"))
-            yield csv_line([mask_phones(value) for value in values])
+            yield csv_line([csv_value(value, unlocked) for value in values])
 
-    return StreamingResponse(
+    response = StreamingResponse(
         rows(), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="conversations.csv"'},
     )
+    if unlocked:
+        set_desk_cookie(response)
+    return response
 
 
 # --- the customer strings -------------------------------------------------

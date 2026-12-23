@@ -14,7 +14,7 @@ import json
 import os
 import threading
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Cookie, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -160,32 +160,34 @@ def health():
 # --- the page a human opens -----------------------------------------------
 
 
-def last_message(conv):
-    """The last thing either side said, with the two things a page open to
-    anyone must not show taken out.
+def last_message(conv, desk=False):
+    """The last thing either side said.
 
-    A phone number is masked. A message that reads as an address is replaced
-    entirely: the address turn is the one message a customer sends that is their
-    home, and no masking of it is reliable enough to be worth the risk.
+    For anyone without the desk key, a message that reads as an address is
+    replaced entirely: the address turn is the one message a customer sends that
+    is their home, and no masking of it is reliable enough to be worth the risk.
+    The phone number inside any other message is masked by the cell itself.
     """
     messages = conv.get("last_messages") or []
     if not messages:
         return "(nothing sent yet)"
     text = messages[-1]
-    if policy.looks_like_address(text):
+    if not desk and policy.looks_like_address(text):
         return "[address message, not shown]"
     return text
 
 
-def render_conversations(rows):
+def render_conversations(rows, desk=False):
     """The page as one string.
 
     Every value is escaped, including the message text: that is whatever a
-    customer typed, and the page shows it rather than interprets it.
+    customer typed, and the page shows it rather than interprets it. The same
+    template renders both views; `desk` only decides whether a value is masked.
     """
     out = [f"<h1>Conversations</h1>\n",
            f'<p class="sub">{len(rows)} in the store, newest first. '
-           "Read-only.</p>\n"]
+           "Read-only.</p>\n",
+           f'<p class="sub">{extras.desk_note(desk)}</p>\n']
     if not rows:
         out.append('<p class="empty">No conversations yet. The first one is '
                    "created by POST /api/eval/conversations.</p>\n")
@@ -199,15 +201,15 @@ def render_conversations(rows):
             outcome = row.get("outcome")
             out.append(
                 "<tr>"
-                f'<td class="id">{extras.cell(row.get("conversation_id"))}</td>'
-                f'<td class="id">{extras.cell(row.get("awb"))}</td>'
-                f'<td>{extras.cell(conv.get("brand") or "-")}</td>'
-                f'<td>{extras.cell(row.get("state"))}'
+                f'<td class="id">{extras.shown(row.get("conversation_id"), desk)}</td>'
+                f'<td class="id">{extras.shown(row.get("awb"), desk)}</td>'
+                f'<td>{extras.shown(conv.get("brand") or "-", desk)}</td>'
+                f'<td>{extras.shown(row.get("state"), desk)}'
                 + (f' <span class="outcome">{extras.esc(outcome)}</span>'
                    if outcome else "")
                 + "</td>"
-                f'<td class="msg">{extras.cell(last_message(conv))}</td>'
-                f'<td class="time">{extras.cell(row.get("updated_at"))}</td>'
+                f'<td class="msg">{extras.shown(last_message(conv, desk), desk)}</td>'
+                f'<td class="time">{extras.shown(row.get("updated_at"), desk)}</td>'
                 "</tr>\n"
             )
         out.append("</tbody>\n</table>\n</div>\n")
@@ -215,7 +217,7 @@ def render_conversations(rows):
 
 
 @app.get("/conversations", response_class=HTMLResponse)
-def conversations():
+def conversations(request: Request, key: str = "", desk: str = Cookie(default="")):
     """Every conversation in the store, newest first, for a person to read.
 
     Read-only on purpose: no forms, no links, no JavaScript, and it calls
@@ -223,8 +225,15 @@ def conversations():
     the delivery system. It exists because the desk asked to see every
     conversation on one screen, and because a judge opening the live URL should
     see the system working rather than a 404.
+
+    Masked unless the request carries DESK_KEY, because the client's desk sees
+    everything and everyone else should not.
     """
-    return render_conversations(store.recent())
+    unlocked = extras.desk_unlocked(key=key, cookie=desk)
+    response = HTMLResponse(render_conversations(store.recent(), desk=unlocked))
+    if unlocked:
+        extras.set_desk_cookie(response, secure=request.url.scheme == "https")
+    return response
 
 
 # --- optional: the webhook the TMS can push to ----------------------------

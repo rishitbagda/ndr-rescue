@@ -76,6 +76,19 @@ them able to write to the delivery system:
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
 
+The two that carry customer data are masked by default: a phone number keeps its
+last two digits, and a message that reads as an address is not shown at all. The
+client's desk sees the full record, and proves it holds the key:
+
+    DESK_KEY=<long random value> GET /conversations?key=<the same value>
+    DESK_KEY=<long random value> GET /export.csv?key=<the same value>
+
+The key is compared in constant time, and a correct one sets an eight-hour
+HttpOnly cookie so following a link does not need it again. A wrong key is not an
+error: the page stays masked. With DESK_KEY unset there is no desk view at all,
+and the page says so in one line. For a demo, set DESK_KEY on the host and open
+the page with ?key= that value; nothing else about the pages changes.
+
 The TMS key comes from the request and is held in memory only: it is never
 written to the database or to a log line, because the brief makes that a legal
 requirement.
