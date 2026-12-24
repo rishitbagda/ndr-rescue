@@ -137,3 +137,27 @@ def test_health_keeps_its_three_keys(client):
     in it. The model's health is on the dashboard."""
     api, st = client
     assert api.get("/health").json() == {"ok": True, "db": "ok", "store": "sqlite"}
+
+
+def test_a_thin_store_says_so_and_points_at_the_replay(client):
+    """A deploy starts empty on purpose, so the page has to explain thin numbers
+    instead of hiding them or seeding the host to look better."""
+    api, st = client
+    body = api.get("/dashboard").text
+    assert "The store holds 0 conversations" in body
+    assert "not a result" in body
+    assert 'href="/eval"' in body
+
+
+def test_a_populated_store_does_not_carry_the_thin_note(client):
+    api, st = client
+    from app import state
+    for index in range(6):
+        conv = state.new(f"NDR-{index}", f"AWB-{index}", f"NDR-{index}",
+                         "CUSTOMER_NOT_REACHABLE", "en")
+        conv["state"] = state.NO_REPLY
+        conv["outcome"] = state.NO_REPLY
+        st.save(conv, "2026-12-23T10:00:00+05:30")
+    body = api.get("/dashboard").text
+    assert "The store holds 6 conversations" not in body
+    assert "not a result" not in body
