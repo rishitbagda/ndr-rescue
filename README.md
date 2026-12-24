@@ -93,8 +93,8 @@ cookie so following a link does not need it again. With `DESK_KEY` unset there i
 no desk view at all and the pages say so.
 
 There are no other accounts, no passwords and no user table: the ops console is
-read-only apart from the desk's takeover, and the eval endpoints take a TMS key
-per request rather than a login.
+read-only apart from the desk's takeover and the demo button, and the eval
+endpoints take a TMS key per request rather than a login.
 
 The two endpoints the evaluator calls:
 
@@ -109,7 +109,7 @@ carries it with the comment.
 
 And the pages for a person: no JavaScript, and not one of them able to write to
 the delivery system. All read-only except the desk's takeover, which changes the
-conversation and nothing else:
+conversation and nothing else, and the demo button described below:
 
     GET /conversations   every conversation in the store, newest first, filtered
                          by ?state= ?language= ?brand= ?q= (AWB or id)
@@ -123,6 +123,18 @@ conversation and nothing else:
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
+
+The one other thing that writes is the demo button on `/conversations`. The
+deployed store is empty on purpose, so a judge who opens the console before the
+evaluator has run would otherwise be looking at nothing; one click adds six
+synthetic conversations, one per state worth looking at. They are marked `demo`
+in their own payload and tagged on the list, the queue leaves them out because a
+demo is not work for the desk, and the dashboard leaves them out of all four
+numbers and says how many it dropped, because a demo counted as a result is the
+one thing these pages must never do. The button cannot construct a TMS client,
+so it cannot reach the delivery system and reserves no idempotency key, and
+pressing it twice adds nothing: each row has a fixed id and is only written when
+that id is missing.
 
 And the one route that changes a conversation, which needs the desk key:
 
