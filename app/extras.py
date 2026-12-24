@@ -28,7 +28,7 @@ import statistics
 from urllib.parse import parse_qs, quote
 
 from fastapi import APIRouter, Cookie, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 
 from . import extract, policy, reply, state
 
@@ -295,6 +295,9 @@ def render_conversation(conv, desk=False):
             f'<p class="sub">State <b>{shown(conv.get("state"), desk)}</b>'
             + (f', outcome <b>{shown(conv.get("outcome"), desk)}</b>'
                if conv.get("outcome") else "")
+            + (f' &middot; held by <b>{shown(conv.get("taken_over_by"), desk)}</b>'
+               f' since {shown(conv.get("taken_over_at"), desk)}'
+               if conv.get("taken_over_by") else "")
             + ". Read-only: this page is built from what was saved, and it "
               "writes nothing.</p>\n"]
 
@@ -774,6 +777,7 @@ def desk_queue(rows, writes):
             "since": row.get("updated_at"),
             "reason": queue_reason(conv, statuses.get(conversation_id, [])),
             "last": last_turn_text(conv),
+            "held_by": held_by(conv),
         })
     queue.sort(key=lambda item: (as_sortable(item["since"]), item["id"] or ""))
     return queue
@@ -801,8 +805,9 @@ def render_queue(queue, desk=False):
     body = [
         "<h1>Desk queue</h1>\n",
         f'<p class="sub">{len(queue)} conversations need a person, oldest first. '
-        "Read-only: this page cannot change a conversation, because a button "
-        "that did would be a second write path.</p>\n",
+        "The only thing this page can do is take one over, which records who "
+        "holds it and stops the machine answering. It writes nothing to the "
+        "delivery system.</p>\n",
     ]
     if not queue:
         body.append('<p class="empty">Nothing is waiting for a person.</p>\n')
@@ -810,15 +815,19 @@ def render_queue(queue, desk=False):
 
     body.append('<div class="scroll">\n<table>\n<thead><tr><th>Waiting since</th>'
                 "<th>Conversation</th><th>State</th><th>Why it is here</th>"
-                "<th>Last thing said</th></tr></thead>\n<tbody>\n")
+                "<th>Last thing said</th><th>Action</th></tr></thead>\n<tbody>\n")
     for item in queue:
         body.append(
             f'<tr><td class="time">{esc(item["since"])}</td>'
             f'<td class="id">{conversation_link(item["id"], desk)}</td>'
             f'<td>{esc(item["state"])}</td>'
             f'<td>{esc(item["reason"])}</td>'
-            f'<td class="msg">{customer_text(item["last"], desk)}</td></tr>\n')
+            f'<td class="msg">{customer_text(item["last"], desk)}</td>'
+            f"<td>{takeover_form(item, desk)}</td></tr>\n")
     body.append("</tbody>\n</table>\n</div>\n")
+    if not desk:
+        body.append('<p class="sub">Taking a conversation over needs the desk '
+                    "key: the button appears in the desk view.</p>\n")
     return page("NDR rescue: desk queue", "/queue", "".join(body))
 
 
@@ -831,6 +840,127 @@ def queue(key: str = "", desk: str = Cookie(default="")):
         desk_queue(store().recent(500), store().recent_writes(200)), desk=unlocked))
     if unlocked:
         set_desk_cookie(response)
+    return response
+
+
+# --- takeover -------------------------------------------------------------
+# The brief asks the desk to see everything and take any conversation over. The
+# pages gave the desk the seeing half; this is the other half. One route moves a
+# conversation into HUMAN_TAKEOVER, records who did it and when, and from that
+# moment flow.handle answers nothing for it.
+#
+# It cannot write to the delivery system, and not because of a flag: the route
+# never builds a TMS client and never reaches the write path, so there is nothing
+# for it to call with. The only thing it touches is the conversation row.
+
+TAKEOVER_DEFAULT_BY = "the desk"
+TAKEOVER_MAX_NAME = 80
+
+
+def held_by(conv):
+    """Who holds a conversation, or "" when the machine still has it."""
+    if conv.get("taken_over_by"):
+        return conv["taken_over_by"]
+    return ""
+
+
+def takeover(conversation_id, who="", at=None):
+    """Move one conversation to HUMAN_TAKEOVER.
+
+    Returns (conversation, note) where note is "taken", "already", "finished" or
+    "missing". A finished conversation is refused rather than reopened: its
+    outcome is what the pilot is scored on, and a takeover would rewrite it.
+    """
+    conv = store().load(conversation_id)
+    if conv is None:
+        return None, "missing"
+    if conv.get("state") in state.END_STATES:
+        return conv, "finished"
+    if conv.get("taken_over_by"):
+        return conv, "already"
+
+    at = at or dt.datetime.now().isoformat(timespec="seconds")
+    name = (who or "").strip()[:TAKEOVER_MAX_NAME] or TAKEOVER_DEFAULT_BY
+    was = conv.get("state")
+    # A conversation the machine handed over is already in HUMAN_TAKEOVER with
+    # nobody's name on it. That is the case the queue is mostly made of, so
+    # claiming one has to record the person, not bounce off "already held".
+    if was != state.HUMAN_TAKEOVER:
+        conv = state.advance(conv, "handoff", at, why=f"taken over by {name}")
+    else:
+        # Already held, with nobody's name on it: no state changes, so the
+        # timeline needs the takeover written into it or the audit page shows a
+        # claim that left no trace.
+        conv["timeline"] = conv.get("timeline", []) + [{
+            "at": at, "event": "takeover", "from": state.HUMAN_TAKEOVER,
+            "to": state.HUMAN_TAKEOVER, "by": name}]
+    conv["taken_over_by"] = name
+    conv["taken_over_at"] = at
+    conv["turns"] = conv.get("turns", []) + [{
+        "at": at, "customer": None, "replies": [], "intent": None, "slots": {},
+        "guard": None, "note": f"taken over by {name}",
+        "from": was, "to": state.HUMAN_TAKEOVER,
+    }]
+    store().save(conv, at)
+    return conv, "taken"
+
+
+def takeover_form(item, desk):
+    """The queue's one action, or a dash for anyone without the key.
+
+    A plain form with no fields: the desk key travels in the cookie it was
+    already given, so no key appears in this page's HTML, and no body means no
+    form parser and no extra dependency. The name is a query parameter, because
+    the person is self-reporting it either way.
+    """
+    if not desk:
+        return "-"
+    if item.get("state") == state.HUMAN_TAKEOVER and item.get("held_by"):
+        return f'held by {esc(item["held_by"])}'
+    conversation_id = quote(str(item.get("id") or ""), safe="")
+    return (f'<form method="post" '
+            f'action="/conversations/{conversation_id}/takeover">'
+            f'<button type="submit">Take over</button></form>')
+
+
+def takeover_refused(note, conversation_id):
+    """What a refused takeover says. One sentence each, and never a hint about
+    whether a key exists."""
+    if note == "missing":
+        return (404, "No such conversation",
+                f"Nothing is stored under {esc(conversation_id)}.")
+    if note == "finished":
+        return (409, "Nothing to take over",
+                f"{esc(conversation_id)} has already finished, so its outcome "
+                "stands. Taking it over would rewrite what the pilot is "
+                "scored on.")
+    return (403, "Takeover refused",
+            "This route needs the desk key. Open the queue with "
+            "<code>?key=</code> first, or send it with the request.")
+
+
+@router.post("/conversations/{conversation_id}/takeover")
+def takeover_route(conversation_id: str, key: str = "", by: str = "",
+                   desk: str = Cookie(default="")):
+    """The desk takes a conversation over. No delivery-system write, ever."""
+    if not desk_unlocked(key=key, cookie=desk):
+        code, title, line = takeover_refused("refused", conversation_id)
+        return HTMLResponse(page("NDR rescue: takeover refused", "/queue",
+                                 f"<h1>{title}</h1>\n<p class=\"sub\">{line}"
+                                 "</p>\n"), status_code=code)
+
+    conv, note = takeover(conversation_id, by)
+    if note in ("missing", "finished"):
+        code, title, line = takeover_refused(note, conversation_id)
+        return HTMLResponse(page(f"NDR rescue: {title.lower()}", "/queue",
+                                 f"<h1>{title}</h1>\n<p class=\"sub\">{line}"
+                                 "</p>\n"), status_code=code)
+
+    # Back to the conversation, so the desk sees the state it just took and the
+    # event on the timeline. 303 so a refresh does not repeat the POST.
+    response = RedirectResponse(
+        f"/conversations/{quote(str(conversation_id), safe='')}", status_code=303)
+    set_desk_cookie(response)
     return response
 
 

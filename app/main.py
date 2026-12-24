@@ -132,7 +132,8 @@ def send_message(conversation_id: str, body: MessageIn):
 
     with lock_for(conversation_id):
         conv, messages = flow.handle(conv, body.text, now(), store, client, today())
-        conv["last_messages"] = messages
+        if messages:
+            conv["last_messages"] = messages
         store.save(conv, now())
 
     return {"conversation_id": conversation_id,
@@ -207,6 +208,9 @@ def render_conversations(rows, desk=False):
                 f'<td>{extras.shown(row.get("state"), desk)}'
                 + (f' <span class="outcome">{extras.esc(outcome)}</span>'
                    if outcome else "")
+                + (f' <span class="outcome">held by '
+                   f'{extras.esc(extras.held_by(conv) or "the desk")}</span>'
+                   if row.get("state") == state.HUMAN_TAKEOVER else "")
                 + "</td>"
                 f'<td class="msg">{extras.customer_text(last_message(conv, desk), desk)}</td>'
                 f'<td class="time">{extras.shown(row.get("updated_at"), desk)}</td>'

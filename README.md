@@ -76,8 +76,9 @@ The two endpoints the evaluator calls:
     POST /api/eval/conversations          {"awb": "...", "tms_api_key": "..."}
     POST /api/eval/conversations/{id}/messages   {"text": "..."}
 
-And the pages for a person, all read-only, no auth, no JavaScript, and none of
-them able to write to the delivery system:
+And the pages for a person: no JavaScript, and not one of them able to write to
+the delivery system. All read-only except the desk's takeover, which changes the
+conversation and nothing else:
 
     GET /conversations   every conversation in the store, newest first
     GET /conversations/{id}  one conversation, turn by turn, with its writes
@@ -90,6 +91,10 @@ them able to write to the delivery system:
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
+
+And the one route that changes a conversation, which needs the desk key:
+
+    POST /conversations/{id}/takeover   a person holds it; the machine stops
 
 The two that carry customer data are masked by default: a phone number keeps its
 last two digits, and a message that reads as an address is not shown at all. The

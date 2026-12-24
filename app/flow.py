@@ -190,6 +190,22 @@ def handle(conv, text, at, store, tms, today):
     if conv["state"] in state.FINAL:
         return conv, []
 
+    if conv["state"] == state.HUMAN_TAKEOVER:
+        # A person holds this conversation, so the machine says nothing and
+        # writes nothing. The message is still recorded: the desk has to see
+        # what the customer said while it was holding the thread, and a silence
+        # that left no trace would look like a dropped message.
+        conv = dict(conv)
+        conv["turns"] = conv.get("turns", []) + [{
+            "at": at, "customer": text, "replies": [], "intent": None,
+            "slots": {}, "guard": None,
+            "note": "a person holds this conversation, so the machine stayed quiet",
+            "from": state.HUMAN_TAKEOVER, "to": state.HUMAN_TAKEOVER,
+        }]
+        conv["last_messages"] = [text]
+        store.save(conv, at)
+        return conv, []
+
     before = conv["state"]
     trace = {"intent": None, "slots": {}, "guard": None, "note": ""}
     conv, messages = _handle(conv, text, at, store, tms, today, trace)
