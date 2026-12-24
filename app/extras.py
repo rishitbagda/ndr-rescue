@@ -25,7 +25,7 @@ import os
 import re
 import statistics
 
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import APIRouter, Cookie, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -93,8 +93,8 @@ def esc(value):
 def nav(here):
     """One line of links, so a page is never a dead end."""
     items = (("Conversations", "/conversations"), ("Dashboard", "/dashboard"),
-             ("Guards", "/guards"), ("Templates", "/templates"),
-             ("Export CSV", "/export.csv"))
+             ("Eval", "/eval"), ("Guards", "/guards"),
+             ("Templates", "/templates"), ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
     return '<p class="nav">' + " &middot; ".join(links) + "</p>\n"
@@ -536,6 +536,124 @@ def dashboard():
     unbounded table.
     """
     return render_dashboard(store().recent(500))
+
+
+# --- the evaluation -------------------------------------------------------
+# The harness writes eval/report.json; this page renders that file. It never
+# runs the harness: 300 conversations inside a request would time out or be
+# killed on a 512 MB instance.
+
+REPORT_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "eval", "report.json")
+
+
+def load_report(path=None):
+    """The committed artifact, or None when it is missing or unreadable."""
+    try:
+        with open(path or REPORT_PATH, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def render_eval(report, desk=False):
+    if report is None:
+        return page(
+            "NDR rescue: evaluation", "/eval",
+            "<h1>Evaluation</h1>\n<p class=\"sub\">No report has been generated "
+            "yet. Run <code>python eval/report.py</code> and commit "
+            "eval/report.json; this page renders that file and never runs the "
+            "harness itself.</p>\n")
+
+    total = report.get("total", 0)
+    right = report.get("right", 0)
+    wrong_actions = report.get("wrong_actions") or []
+    handoffs = report.get("safe_handoffs") or []
+    waiting = report.get("waiting") or []
+    failures = report.get("failures") or []
+
+    body = [
+        "<h1>Evaluation</h1>\n",
+        f'<p class="sub">A replay of {total} labelled conversations through the '
+        f"real state machine, guards and write path, against a recording "
+        f"delivery system. Extractor: <b>{esc(report.get('extractor'))}</b>. "
+        f"Generated {esc(report.get('generated_at'))} by "
+        f"<code>python eval/report.py</code>.</p>\n",
+        '<div class="scroll">\n<table>\n<thead><tr><th>Number</th><th>Value</th>'
+        "<th>What it means</th></tr></thead>\n<tbody>\n",
+        f"<tr><td><b>Exact outcome</b></td>"
+        f'<td class="decision"><b>{right}/{total} = '
+        f"{100.0 * report.get('accuracy', 0):.1f}%</b></td>"
+        "<td>the conversation ended in the outcome the label asks for</td></tr>\n",
+        f"<tr><td><b>Wrong actions</b></td>"
+        f'<td class="decision"><b>{len(wrong_actions)}</b></td>'
+        "<td>a write, or a write outcome, the label did not ask for: money, not "
+        "a minute</td></tr>\n",
+        f"<tr><td><b>Safe handoffs</b></td>"
+        f'<td class="decision"><b>{len(handoffs)}</b></td>'
+        "<td>a human took it, where the label had an answer</td></tr>\n",
+        f"<tr><td><b>Left waiting</b></td>"
+        f'<td class="decision"><b>{len(waiting)}</b></td>'
+        "<td>the machine asked a question and the customer never answered in "
+        "the pack</td></tr>\n",
+        "</tbody>\n</table>\n</div>\n",
+    ]
+
+    body.append("<h2>Confusion</h2>\n"
+                '<div class="scroll">\n<table>\n<thead><tr><th>Label</th>'
+                "<th>The machine</th><th>Conversations</th></tr></thead>\n<tbody>\n")
+    for row in report.get("confusion") or []:
+        body.append(f"<tr><td>{esc(row.get('gold'))}</td>"
+                    f"<td>{esc(row.get('got'))}</td>"
+                    f"<td>{row.get('count')}</td></tr>\n")
+    if not report.get("confusion"):
+        body.append('<tr><td colspan="3">Nothing is confused.</td></tr>\n')
+    body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append("<h2>By language</h2>\n"
+                '<div class="scroll">\n<table>\n<thead><tr><th>Language</th>'
+                "<th>Conversations</th><th>Right</th><th>Share</th></tr></thead>"
+                "\n<tbody>\n")
+    for language, counts in sorted((report.get("by_language") or {}).items()):
+        body.append(f"<tr><td>{esc(language)}</td><td>{counts.get('total')}</td>"
+                    f"<td>{counts.get('right')}</td>"
+                    f"<td>{percent(counts.get('right', 0), counts.get('total', 0))}"
+                    "</td></tr>\n")
+    body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append(f"<h2>The {len(failures)} failures</h2>\n"
+                '<div class="scroll">\n<table>\n<thead><tr><th>Conversation</th>'
+                "<th>Label</th><th>The machine</th><th>Writes</th>"
+                "<th>The turns</th></tr></thead>\n<tbody>\n")
+    for failure in failures:
+        turns = "<br>".join(customer_text(turn, desk)
+                            for turn in failure.get("turns") or []) or "-"
+        body.append(
+            f'<tr><td class="id">'
+            f'<a href="/conversations/{quote(str(failure.get("id")), safe="")}">'
+            f'{esc(failure.get("id"))}</a></td>'
+            f'<td>{esc(failure.get("gold"))}</td>'
+            f'<td>{esc(failure.get("got"))}</td>'
+            f'<td class="id">{esc(", ".join(failure.get("writes") or []) or "-")}</td>'
+            f'<td class="msg">{turns}</td></tr>\n')
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page("NDR rescue: evaluation", "/eval", "".join(body))
+
+
+@router.get("/eval", response_class=HTMLResponse)
+def evaluation(key: str = "", desk: str = Cookie(default="")):
+    """The last harness run, rendered from the committed artifact.
+
+    Read-only and cheap: it opens one JSON file. Regenerating is a command, not
+    a request, because replaying the pack inside a web request would take the
+    instance down.
+    """
+    unlocked = desk_unlocked(key=key, cookie=desk)
+    response = HTMLResponse(render_eval(load_report(), desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
 
 
 # --- the guards -----------------------------------------------------------

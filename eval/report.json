@@ -1,0 +1,685 @@
+{
+  "total": 300,
+  "right": 267,
+  "accuracy": 0.89,
+  "confusion": [
+    {
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "count": 12
+    },
+    {
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "count": 12
+    },
+    {
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "count": 9
+    }
+  ],
+  "by_language": {
+    "en": {
+      "total": 94,
+      "right": 85
+    },
+    "hinglish": {
+      "total": 88,
+      "right": 84
+    },
+    "hi": {
+      "total": 69,
+      "right": 61
+    },
+    "ta": {
+      "total": 49,
+      "right": 37
+    }
+  },
+  "wrong_actions": [],
+  "safe_handoffs": [
+    {
+      "id": "CONV038",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV041",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV044",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI link bhej do, abhi pay karta hoon",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV064",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV074",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV109",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI link bhej do, abhi pay karta hoon",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV154",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV160",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV165",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV201",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV206",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV216",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "இனி வேண்டாம், திருப்பி அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV217",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV228",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV239",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV243",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "இனி வேண்டாம், திருப்பி அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV262",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV286",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV290",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI link bhej do, abhi pay karta hoon",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV297",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV298",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    }
+  ],
+  "waiting": [
+    {
+      "id": "CONV047",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Can you recommend a good phone?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV050",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV056",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Can you recommend a good phone?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV084",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV117",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV149",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV181",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV224",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV240",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Can you recommend a good phone?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV277",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Ek accha phone batao"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV285",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV292",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    }
+  ],
+  "failures": [
+    {
+      "id": "CONV038",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV041",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV044",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI link bhej do, abhi pay karta hoon",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV047",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Can you recommend a good phone?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV050",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV056",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Can you recommend a good phone?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV064",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV074",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV084",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV109",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI link bhej do, abhi pay karta hoon",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV117",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV149",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV154",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV160",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV165",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV181",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV201",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV206",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV216",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "இனி வேண்டாம், திருப்பி அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV217",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV224",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV228",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV239",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV240",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Can you recommend a good phone?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV243",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "இனி வேண்டாம், திருப்பி அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV262",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV277",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Ek accha phone batao"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV285",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "आज मैच कौन जीता?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV286",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV290",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI link bhej do, abhi pay karta hoon",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV292",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "இன்று மேட்ச் யார் ஜெயித்தார்?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV297",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV298",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Send me a UPI link, I will pay now",
+        "Yes, correct"
+      ],
+      "writes": []
+    }
+  ],
+  "extractor": "rules",
+  "generated_at": "2026-12-24T10:04:42+05:30"
+}

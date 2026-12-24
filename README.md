@@ -74,6 +74,7 @@ them able to write to the delivery system:
     GET /conversations   every conversation in the store, newest first
     GET /conversations/{id}  one conversation, turn by turn, with its writes
     GET /dashboard       the client's four numbers, and the ones we cannot compute
+    GET /eval            the last harness run, from the committed report
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
@@ -84,6 +85,11 @@ client's desk sees the full record, and proves it holds the key:
 
     DESK_KEY=<long random value> GET /conversations?key=<the same value>
     DESK_KEY=<long random value> GET /export.csv?key=<the same value>
+
+The evaluation page renders `eval/report.json`. Regenerate it with
+`python eval/report.py` and commit the file; the harness never runs inside a
+request, because replaying 300 conversations on a 512 MB instance would time out
+or be killed.
 
 The key is compared in constant time, and a correct one sets an eight-hour
 HttpOnly cookie so following a link does not need it again. A wrong key is not an

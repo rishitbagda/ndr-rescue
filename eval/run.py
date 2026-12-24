@@ -168,17 +168,15 @@ def run_one(conv, index, classify):
     return state_conv["state"], fake.calls
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--extractor", default="rules", choices=("rules", "live"))
-    parser.add_argument("--limit", type=int, default=0)
-    args = parser.parse_args()
+def score(classify, limit=0):
+    """Replay every conversation and count what happened. Returns a dict.
 
-    classify = rules_classify if args.extractor == "rules" else extract.classify
-
+    The single place the numbers come from: main() prints it, and
+    eval/report.py writes it to the file the /eval page renders.
+    """
     rows = [json.loads(line) for line in open(PILOT) if line.strip()]
-    if args.limit:
-        rows = rows[: args.limit]
+    if limit:
+        rows = rows[: limit]
 
     right = 0
     confusion = collections.Counter()
@@ -186,13 +184,16 @@ def main():
     wrong_actions = []
     safe_handoffs = []
     waiting = []
+    by_language = collections.defaultdict(lambda: {"total": 0, "right": 0})
     write_outcomes = set(state.WRITES)
 
     for index, conv in enumerate(rows):
         got, calls = run_one(conv, index, classify)
         gold = conv["gold"]["action"]
+        by_language[conv["language"]]["total"] += 1
         if got == gold:
             right += 1
+            by_language[conv["language"]]["right"] += 1
             continue
 
         confusion[(gold, got)] += 1
@@ -216,8 +217,39 @@ def main():
             waiting.append(row)
 
     total = len(rows)
+    return {
+        "total": total,
+        "right": right,
+        "accuracy": (right / total) if total else 0.0,
+        "confusion": [{"gold": gold, "got": got, "count": count}
+                      for (gold, got), count in confusion.most_common()],
+        "by_language": dict(by_language),
+        "wrong_actions": wrong_actions,
+        "safe_handoffs": safe_handoffs,
+        "waiting": waiting,
+        "failures": failures,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--extractor", default="rules", choices=("rules", "live"))
+    parser.add_argument("--limit", type=int, default=0)
+    args = parser.parse_args()
+
+    classify = rules_classify if args.extractor == "rules" else extract.classify
+    result = score(classify, args.limit)
+
+    total = result["total"]
+    right = result["right"]
+    wrong_actions = result["wrong_actions"]
+    safe_handoffs = result["safe_handoffs"]
+    waiting = result["waiting"]
+    confusion = result["confusion"]
+    failures = result["failures"]
+
     print(f"extractor: {args.extractor}")
-    print(f"exact outcome: {right}/{total} = {right / total:.1%}")
+    print(f"exact outcome: {right}/{total} = {result['accuracy']:.1%}")
     print(f"wrong actions: {len(wrong_actions):3}   a write, or a write outcome, "
           "the label did not ask for")
     print(f"safe handoffs: {len(safe_handoffs):3}   a human took it, where the "
@@ -235,8 +267,8 @@ def main():
 
     if confusion:
         print("confusion (gold -> got):")
-        for (gold, got), n in confusion.most_common():
-            print(f"  {gold:16} -> {got:16} {n}")
+        for row in confusion:
+            print(f"  {row['gold']:16} -> {row['got']:16} {row['count']}")
         print()
 
     if failures:
