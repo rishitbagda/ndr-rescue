@@ -16,7 +16,7 @@ import threading
 import time
 
 from dotenv import load_dotenv
-from fastapi import Cookie, FastAPI, HTTPException, Request
+from fastapi import Cookie, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -272,18 +272,25 @@ def last_message(conv, desk=False):
     return text
 
 
-def render_conversations(rows, desk=False):
+def render_conversations(rows, desk=False, total=None, state_filter="",
+                         language="", brand="", q=""):
     """The page as one string.
 
     Every value is escaped, including the message text: that is whatever a
     customer typed, and the page shows it rather than interprets it. The same
     template renders both views; `desk` only decides whether a value is masked.
     """
+    total = len(rows) if total is None else total
+    filtered = any((state_filter, language, brand, q))
     out = [f"<h1>Conversations</h1>\n",
-           f'<p class="sub">{len(rows)} in the store, newest first. '
+           f'<p class="sub">{extras.filter_summary(len(rows), total, state_filter, language, brand, q)} '
            "Read-only.</p>\n",
+           extras.filter_form(state_filter, language, brand, q),
            f'<p class="sub">{extras.desk_note(desk)}</p>\n']
-    if not rows:
+    if not rows and filtered:
+        out.append('<p class="empty">Nothing matches that filter. '
+                   '<a href="/conversations">Clear it</a> to see everything.</p>\n')
+    elif not rows:
         out.append('<p class="empty">No conversations yet. The first one is '
                    "created by POST /api/eval/conversations.</p>\n")
     else:
@@ -315,20 +322,26 @@ def render_conversations(rows, desk=False):
 
 
 @app.get("/conversations", response_class=HTMLResponse)
-def conversations(request: Request, key: str = "", desk: str = Cookie(default="")):
-    """Every conversation in the store, newest first, for a person to read.
+def conversations(request: Request, key: str = "", desk: str = Cookie(default=""),
+                  state_filter: str = Query(default="", alias="state"),
+                  language: str = "", brand: str = "", q: str = ""):
+    """Every conversation in the store, newest first, with filters.
 
-    Read-only on purpose: no forms, no links, no JavaScript, and it calls
-    nothing but the store, so opening it cannot move a conversation or write to
-    the delivery system. It exists because the desk asked to see every
-    conversation on one screen, and because a judge opening the live URL should
-    see the system working rather than a 404.
+    Read-only on purpose: one GET form, no JavaScript, and it calls nothing but
+    the store, so opening it cannot move a conversation or write to the delivery
+    system. The filters are query parameters so a filtered view is a URL a person
+    can bookmark or send to a colleague, which is what the desk asked for.
 
     Masked unless the request carries DESK_KEY, because the client's desk sees
-    everything and everyone else should not.
+    everything and everyone else should not. Filtering never changes the masking:
+    the same rows are filtered and then rendered the same way.
     """
     unlocked = extras.desk_unlocked(key=key, cookie=desk)
-    response = HTMLResponse(render_conversations(store.recent(), desk=unlocked))
+    rows = store.recent()
+    shown = extras.apply_filters(rows, state_filter, language, brand, q)
+    response = HTMLResponse(render_conversations(
+        shown, desk=unlocked, total=len(rows), state_filter=state_filter,
+        language=language, brand=brand, q=q))
     if unlocked:
         extras.set_desk_cookie(response, secure=request.url.scheme == "https")
     return response

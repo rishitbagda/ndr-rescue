@@ -75,6 +75,11 @@ HEAD = """<!doctype html>
   .empty { color: #666; padding: 20px 2px; }
   button { font: inherit; font-size: 13px; padding: 3px 10px; cursor: pointer;
            border: 1px solid #ccc; border-radius: 4px; background: #fff; }
+  form.filters { margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 6px;
+                 align-items: center; }
+  form.filters select, form.filters input { font: inherit; font-size: 13px;
+      padding: 3px 6px; border: 1px solid #ccc; border-radius: 4px;
+      background: #fff; }
   @media (max-width: 640px) {
     body { padding: 16px; }
     th, td { padding: 6px 8px; font-size: 13px; }
@@ -113,6 +118,97 @@ def store():
     main imports this module."""
     from . import main
     return main.store
+
+
+# --- the console's filters ------------------------------------------------
+# M5 asks for a live list with filters. They are query parameters on the same
+# page, so the whole thing works with no JavaScript, survives a bookmark, and
+# cannot break when a script fails to load.
+
+FILTER_LANGUAGES = ("en", "hinglish", "hi", "ta")
+
+
+def filter_states():
+    """Every state a conversation can be in, for the select. Closed sets, so a
+    typo cannot silently match nothing."""
+    names = [state.INGESTED, state.ELIGIBILITY, state.OPENING_SENT,
+             state.AWAITING_REPLY, state.CLASSIFY, state.COLLECT, state.CONFIRM,
+             state.WRITE_PENDING, state.WRITE_RECONCILED, state.REMINDER_SENT,
+             state.HUMAN_TAKEOVER]
+    return tuple(names) + tuple(state.END_STATES)
+
+
+def apply_filters(rows, state_filter="", language="", brand="", q=""):
+    """The rows that match, and nothing else.
+
+    `state` and `language` are exact matches because both are closed sets: a
+    partial match there would quietly show more than was asked for. `brand` and
+    `q` are case-insensitive substring matches, because a person types a brand and
+    half an AWB.
+    """
+    wanted_state = (state_filter or "").strip().lower()
+    wanted_language = (language or "").strip().lower()
+    wanted_brand = (brand or "").strip().lower()
+    wanted_text = (q or "").strip().lower()
+
+    matched = []
+    for row in rows:
+        conv = payload_of(row)
+        if wanted_state and str(row.get("state") or "").lower() != wanted_state:
+            continue
+        if wanted_language and str(conv.get("language") or "").lower() != wanted_language:
+            continue
+        if wanted_brand and wanted_brand not in str(conv.get("brand") or "").lower():
+            continue
+        if wanted_text:
+            haystack = (f'{row.get("conversation_id") or ""} '
+                        f'{row.get("awb") or ""}').lower()
+            if wanted_text not in haystack:
+                continue
+        matched.append(row)
+    return matched
+
+
+def filter_form(state_filter="", language="", brand="", q=""):
+    """A GET form, so the filtered view is a URL a person can send to someone."""
+
+    def option(value, current, label=None):
+        chosen = " selected" if value.lower() == (current or "").lower() else ""
+        return (f'<option value="{esc(value)}"{chosen}>{esc(label or value)}'
+                "</option>")
+
+    states = "".join(option(name, state_filter) for name in filter_states())
+    languages = "".join(option(code, language) for code in FILTER_LANGUAGES)
+    active = any((state_filter, language, brand, q))
+    clear = (' <a href="/conversations">clear</a>' if active else "")
+    return (
+        '<form method="get" action="/conversations" class="filters">'
+        '<select name="state"><option value="">any state</option>'
+        f"{states}</select> "
+        '<select name="language"><option value="">any language</option>'
+        f"{languages}</select> "
+        f'<input name="brand" value="{esc(brand)}" placeholder="brand" size="14"> '
+        f'<input name="q" value="{esc(q)}" placeholder="AWB or conversation id" '
+        'size="24"> '
+        "<button>Filter</button>"
+        f"{clear}</form>\n")
+
+
+def filter_summary(shown, total, state_filter="", language="", brand="", q=""):
+    """What is being looked at, in one line, so a filtered page never pretends to
+    be the whole list."""
+    if not any((state_filter, language, brand, q)):
+        return f"{total} in the store, newest first."
+    bits = []
+    if state_filter:
+        bits.append(f"state {state_filter}")
+    if language:
+        bits.append(f"language {language}")
+    if brand:
+        bits.append(f'brand containing "{brand}"')
+    if q:
+        bits.append(f'id or AWB containing "{q}"')
+    return (f"{shown} of {total} shown, filtered by " + ", ".join(bits) + ".")
 
 
 # --- the root page --------------------------------------------------------

@@ -105,7 +105,8 @@ And the pages for a person: no JavaScript, and not one of them able to write to
 the delivery system. All read-only except the desk's takeover, which changes the
 conversation and nothing else:
 
-    GET /conversations   every conversation in the store, newest first
+    GET /conversations   every conversation in the store, newest first, filtered
+                         by ?state= ?language= ?brand= ?q= (AWB or id)
     GET /conversations/{id}  one conversation, turn by turn, with its writes
     GET /dashboard       the client's four numbers, and the ones we cannot compute
     GET /eval            the last harness run, from the committed report
