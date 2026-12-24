@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, quote
 from fastapi import APIRouter, Cookie, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 
-from . import extract, policy, reply, state
+from . import cost, extract, policy, reply, state
 
 router = APIRouter()
 
@@ -290,8 +290,8 @@ def render_root(numbers, pilot_live, pilot_rules, heldout_live, heldout_rules,
         f'<td>under {TARGET_MINUTES // 60} hours</td>'
         f'<td class="decision">{minutes_text(median)}</td></tr>\n',
         f'<tr><td><b>Cost per rescued shipment</b></td><td>under Rs '
-        f'{TARGET_COST}</td><td class="decision">not measurable yet '
-        '<span class="outcome">needs billing data</span></td></tr>\n',
+        f'{TARGET_COST}</td><td class="decision">{cost.range_text()} '
+        '<span class="outcome">modelled</span></td></tr>\n',
         "</tbody>\n</table>\n</div>\n",
         '<p class="sub">The two we cannot compute say so, and the dashboard shows '
         "the arithmetic beside each one.</p>\n",
@@ -928,11 +928,18 @@ def render_dashboard(rows, model=None, demo_count=0):
         "not include the time before we opened the conversation."))
     body.append(target_row(
         "Cost per rescued shipment", f"under Rs {TARGET_COST}",
-        "not measurable yet",
-        "(model spend + hosting for the window) &divide; rescued conversations. "
-        "Neither the spend nor the hosting bill is stored, so there is no "
-        "figure to show.",
-        status="needs billing data"))
+        cost.range_text(),
+        cost.working()
+        + " Hosting is the part we cannot know: the free plan costs nothing and "
+          "sleeps, a paid instance is $7 a month, and at 300 conversations a "
+          "month that adds Rs 3.03 a rescue while at 3,000 it adds Rs 0.30. "
+          "Model spend alone is Rs "
+        + f"{cost.model()['model_only_usd'] * cost.USD_TO_INR:.2f} a rescue. "
+          "Token counts are a character count at four characters a token, so the "
+          "band is 3.5 to 4.5, which moves the model part by about a quarter of "
+          "a paisa. Published price: "
+        + cost.PRICE_SOURCE,
+        status="modelled from measured token counts, not a bill"))
     body.append("</tbody>\n</table>\n</div>\n")
     body.append(model_table(model))
 

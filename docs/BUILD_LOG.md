@@ -143,3 +143,51 @@ The script is `scripts/smoke.py` and can be repeated on any sandbox key.
 - The idempotency claim is verified against the live sandbox: two identical
   writes left one event on the shipment timeline.
 - Not yet deployed, and the live model number does not exist yet.
+
+---
+
+## The night of 24 December
+
+Written down because the interview prep needs a record that can be checked
+against the repository, not a story.
+
+**The brief's deliverables, in the order they were asked for.** `docs/discovery.md`
+(a note for Ritu, 712 words, two pages in every renderer I could test),
+`ARCHITECTURE.md` (the diagram, the three tables field by field, five trade-offs
+with their costs), the README's test logins and feature status and AI-usage
+sections, filters on `/conversations`, and an `EVAL_HOOKS` switch that takes the
+two evaluator endpoints away on a deployment that should not be drivable.
+
+**The thirteen failure cases, one test each.** Twelve already held; one did not.
+Case 12, a customer changing their mind after the booking, was being dropped on
+the floor: the booking stood, the courier was never told about the change, and
+nothing on any page said so. It is recorded and flagged for the desk now. Every
+test was checked by removing the protection it claims to test, and only counted
+if it then failed: fourteen mutations, thirteen caught on the first try, and the
+one that was not turned out to be a test that could not fail, which is worse than
+no test at all and is now rewritten.
+
+**Two performance and honesty fixes.** Every Postgres query opened its own
+connection, so a page that read the store twice paid the handshake twice; that
+was the 3.4 seconds on the hosted pages. Reproduced by making a handshake cost
+what it costs on the host (3.01s for `/queue`), then fixed with a four-connection
+pool (1.51s once, then nothing). And the console's list was a blank page on a
+deployment that starts empty, so it now has a demo button that loads six marked
+synthetic conversations: marked, excluded from the queue, excluded from the four
+dashboard numbers, and unable to construct a TMS client at all.
+
+**G1's rupee number.** Cost per rescued shipment was "not measurable yet" and is
+now modelled from measured inputs: 235 model calls across 300 conversations
+(counted, not assumed), 375 input and 10 output tokens a call at the published
+price of the model, plus hosting, divided by the 61% of conversations that are
+rescuable. That is Rs 0.35 to Rs 3.38 a rescue depending on what the hosting is
+amortised over, against a target of Rs 10. Model spend alone is about a paisa.
+The range is wide because hosting is the one thing nobody can know before a
+production run, and the page says so rather than picking a number.
+
+**What was checked live, not in a test.** With the sandbox delivery system and
+the deployed service: a Hinglish customer asked for tomorrow evening, confirmed,
+and the shipment went to `REATTEMPT_SCHEDULED` with `next_attempt 2026-12-25
+evening`; the audit page showed the idempotency key and the response. A second
+customer asked for 20% off and the money guard refused it, with nothing written
+to the shipment at all.

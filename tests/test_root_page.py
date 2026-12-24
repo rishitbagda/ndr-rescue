@@ -41,9 +41,11 @@ def test_it_marks_the_numbers_it_cannot_compute(client):
     api, st = client
     body = api.get("/").text
     assert "Return to origin" in body
-    assert body.count("not measurable yet") == 2
+    # Re-attempt success needs the courier's next run; cost per rescue is
+    # modelled now, so it carries a figure and the word "modelled" instead.
+    assert body.count("not measurable yet") == 1
     assert "needs courier data" in body
-    assert "needs billing data" in body
+    assert "modelled" in body
 
 
 def test_it_links_the_pages_the_brief_cares_about(client):

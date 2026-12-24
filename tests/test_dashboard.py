@@ -69,16 +69,26 @@ def test_the_counts_come_from_the_store(client):
     assert "Went to a human" in body
 
 
-def test_the_two_numbers_that_cannot_be_computed_say_so(client):
+def test_the_number_that_cannot_be_computed_says_so(client):
     api, st = client
     conversation(st, "NDR1", outcome=state.REATTEMPT, write_status="done")
     body = api.get("/dashboard").text
     assert "not measurable yet" in body
     assert "needs courier data" in body
-    assert "needs billing data" in body
-    # The formula for cost per rescue sits next to the figure.
-    assert "model spend + hosting for the window" in body
-    assert "rescued conversations" in body
+
+
+def test_the_cost_per_rescue_is_modelled_and_shows_its_working(client):
+    """It used to say "not measurable yet". It is still not a bill: it is a
+    model, and the page says which parts were measured and which were assumed."""
+    api, st = client
+    conversation(st, "NDR1", outcome=state.REATTEMPT, write_status="done")
+    body = api.get("/dashboard").text
+    assert "modelled from measured token counts, not a bill" in body
+    assert "Rs 0.35 to Rs 3.38" in body
+    assert "235 calls over the 300 pilot conversations" in body
+    assert "$0.30/1M" in body and "$2.50/1M" in body
+    assert "ai.google.dev/gemini-api/docs/pricing" in body
+    assert "free plan costs nothing" in body, "hosting is named as the unknown"
 
 
 def test_the_median_time_to_resolve_is_measured(client):
