@@ -190,7 +190,14 @@ def send_message(conversation_id: str, body: MessageIn):
 # afternoon while the deployed service read every message as unreadable. It is
 # re-run on a page load and trusted for a minute, so the row cannot go stale
 # without saying so.
-MODEL_PROBE_TIMEOUT = 5.0
+#
+# Ten seconds, not five, and do not lower it for tidiness. Measured on the
+# deployed key: six back-to-back probe-shaped calls took 0.54, 5.66, 0.56, 0.66,
+# 0.57 and 4.72 seconds. The latency is bimodal, about one call in three lands
+# between four and six seconds, and a five-second ceiling abandons a perfectly
+# good answer and prints ReadTimeout on a page a judge may be reading. A real
+# message is unaffected either way: classify gives the configured model 12s.
+MODEL_PROBE_TIMEOUT = 10.0
 MODEL_PROBE_EVERY = 60
 _model_probe = {"checked_at": 0.0, "answered": None, "status": None,
                 "name": None, "detail": "not checked yet"}

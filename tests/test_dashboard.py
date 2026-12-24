@@ -173,11 +173,13 @@ def test_a_populated_store_does_not_carry_the_thin_note(client):
     assert "not a result" not in body
 
 
-def test_the_probe_ceiling_is_five_seconds():
+def test_the_probe_ceiling_is_ten_seconds():
     """Two seconds was tight enough that a cold model call timed out and the row
-    read "did not answer" for ten minutes while the model was fine."""
+    read "did not answer" while the model was fine. Five was still too tight:
+    measured on the deployed key, six probe-shaped calls took 0.54, 5.66, 0.56,
+    0.66, 0.57 and 4.72 seconds, so one call in three needs more than five."""
     from app import main
-    assert main.MODEL_PROBE_TIMEOUT == 5.0
+    assert main.MODEL_PROBE_TIMEOUT == 10.0
 
 
 def test_any_answer_is_rechecked_after_a_minute_not_ten(monkeypatch):
