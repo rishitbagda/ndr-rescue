@@ -559,6 +559,15 @@ def load_report(path=None):
         return None
 
 
+def scored_line(report):
+    """Which file these numbers came from. Without it a held-out run's report,
+    dropped in the same place, would read as the pilot pack's."""
+    data = report.get("data")
+    if not data:
+        return ""
+    return f"Scored file: <code>{esc(data)}</code>. "
+
+
 def render_eval(report, desk=False):
     if report is None:
         return page(
@@ -580,6 +589,7 @@ def render_eval(report, desk=False):
         f'<p class="sub">A replay of {total} labelled conversations through the '
         f"real state machine, guards and write path, against a recording "
         f"delivery system. Extractor: <b>{esc(report.get('extractor'))}</b>. "
+        f"{scored_line(report)}"
         f"Generated {esc(report.get('generated_at'))} by "
         f"<code>python eval/report.py</code>.</p>\n",
         '<div class="scroll">\n<table>\n<thead><tr><th>Number</th><th>Value</th>'

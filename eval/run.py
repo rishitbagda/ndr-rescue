@@ -4,6 +4,7 @@ This is the only thing allowed to say a number is good.
 
     python eval/run.py --extractor rules
     python eval/run.py --extractor live
+    python eval/run.py --extractor rules --data data/pilot/heldout_gemini.jsonl
 
 `rules` uses a keyword classifier with no model, so it measures the machinery:
 the state machine, the guards, the slot validation and the writes. `live` uses
@@ -11,6 +12,12 @@ app/extract.py against whatever LLM the environment points at.
 
 What it reports: exact-outcome accuracy, a confusion table, and every failure
 with the turns that produced it. Failures are printed, not hidden.
+
+`--data` scores a different file with the same machinery and prints which file it
+read, so a held-out set can be scored without touching the pilot pack. The
+classifier and the scoring rules are identical either way; only the file of
+labelled conversations changes. Gold keys the harness does not know are ignored,
+so a file written by someone else can carry extra detail.
 
 Accuracy alone hides the difference between the two ways of being wrong. A wrong
 action is a write, or a write outcome, that the label did not ask for: it costs
@@ -130,6 +137,28 @@ def rules_classify(text, today, language="en", **kw):
     return {"intent": "unknown", "slots": {}}
 
 
+def load_rows(path=None):
+    """The labelled conversations in a jsonl file, one per line.
+
+    Defaults to the pilot pack, so every existing caller is unchanged. A file
+    that is not there raises rather than scoring zero: a silent empty run would
+    look like a bad result instead of a bad path.
+    """
+    with open(path or PILOT, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def display_path(path=None):
+    """The file as a person should see it: relative to the repo when it is in
+    the repo, absolute otherwise, and never empty."""
+    path = path or PILOT
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    absolute = os.path.abspath(path)
+    if absolute.startswith(root + os.sep):
+        return os.path.relpath(absolute, root)
+    return absolute
+
+
 def ndr_for(conv, index):
     return {
         "ndr_id": conv["conversation_id"],
@@ -168,13 +197,16 @@ def run_one(conv, index, classify):
     return state_conv["state"], fake.calls
 
 
-def score(classify, limit=0):
+def score(classify, limit=0, path=None):
     """Replay every conversation and count what happened. Returns a dict.
 
     The single place the numbers come from: main() prints it, and
-    eval/report.py writes it to the file the /eval page renders.
+    eval/report.py writes it to the file the /eval page renders. `path` scores a
+    different file; the result always names the file it scored, so a report can
+    never be mistaken for the pilot pack's.
     """
-    rows = [json.loads(line) for line in open(PILOT) if line.strip()]
+    data_path = path or PILOT
+    rows = load_rows(data_path)
     if limit:
         rows = rows[: limit]
 
@@ -218,6 +250,7 @@ def score(classify, limit=0):
 
     total = len(rows)
     return {
+        "data": display_path(data_path),
         "total": total,
         "right": right,
         "accuracy": (right / total) if total else 0.0,
@@ -235,10 +268,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--extractor", default="rules", choices=("rules", "live"))
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--data", default=None,
+                        help="score this jsonl file instead of the pilot pack")
     args = parser.parse_args()
 
     classify = rules_classify if args.extractor == "rules" else extract.classify
-    result = score(classify, args.limit)
+    result = score(classify, args.limit, path=args.data)
 
     total = result["total"]
     right = result["right"]
@@ -249,6 +284,7 @@ def main():
     failures = result["failures"]
 
     print(f"extractor: {args.extractor}")
+    print(f"data: {result['data']} ({total} conversations)")
     print(f"exact outcome: {right}/{total} = {result['accuracy']:.1%}")
     print(f"wrong actions: {len(wrong_actions):3}   a write, or a write outcome, "
           "the label did not ask for")
