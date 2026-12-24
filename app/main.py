@@ -160,8 +160,9 @@ def send_message(conversation_id: str, body: MessageIn):
 # configured model answered the last probe. Once, cached, and never blocking the
 # response for more than the probe's own timeout.
 
-MODEL_PROBE_TIMEOUT = 2.0
-MODEL_PROBE_EVERY = 10 * 60
+MODEL_PROBE_TIMEOUT = 5.0
+MODEL_PROBE_EVERY = 10 * 60          # a good answer is trusted for ten minutes
+MODEL_PROBE_AFTER_FAILURE = 60       # a bad one is re-checked after a minute
 _model_probe = {"checked_at": 0.0, "answered": None, "status": None,
                 "detail": "not checked yet"}
 _model_probe_lock = threading.Lock()
@@ -200,7 +201,13 @@ def model_status():
     name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     now = time.time()
     with _model_probe_lock:
-        fresh = (now - _model_probe["checked_at"]) < MODEL_PROBE_EVERY
+        # A failure is cached for a minute, not ten: one slow call at a bad moment
+        # would otherwise leave the row saying "did not answer" for ten minutes
+        # while the model is fine, and a false alarm on this row is worse than no
+        # row at all.
+        fresh_for = (MODEL_PROBE_EVERY if _model_probe["answered"] is True
+                     else MODEL_PROBE_AFTER_FAILURE)
+        fresh = (now - _model_probe["checked_at"]) < fresh_for
         if fresh and _model_probe["answered"] is not None:
             return {"name": name, **_model_probe}
 

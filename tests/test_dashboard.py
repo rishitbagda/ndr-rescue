@@ -161,3 +161,63 @@ def test_a_populated_store_does_not_carry_the_thin_note(client):
     body = api.get("/dashboard").text
     assert "The store holds 6 conversations" not in body
     assert "not a result" not in body
+
+
+def test_the_probe_ceiling_is_five_seconds():
+    """Two seconds was tight enough that a cold model call timed out and the row
+    read "did not answer" for ten minutes while the model was fine."""
+    from app import main
+    assert main.MODEL_PROBE_TIMEOUT == 5.0
+
+
+def test_a_failure_is_rechecked_after_a_minute_not_ten(monkeypatch):
+    from app import main
+
+    calls = []
+    monkeypatch.setattr(main, "_call_model",
+                        lambda: calls.append(1) or {"answered": True, "status": 200,
+                                                    "detail": "answered"})
+    main._model_probe.update({"checked_at": 0.0, "answered": None, "status": None,
+                              "detail": "not checked yet"})
+    monkeypatch.setenv("LLM_API_KEY", "a-key")
+
+    # A failure ninety seconds old is stale, so it is probed again.
+    now = __import__("time").time()
+    main._model_probe.update({"checked_at": now - 90, "answered": False,
+                              "status": 503, "detail": "HTTP 503"})
+    status = main.model_status()
+    assert len(calls) == 1
+    assert status["answered"] is True
+
+    # A success ninety seconds old is not.
+    main._model_probe.update({"checked_at": now - 90, "answered": True,
+                              "status": 200, "detail": "answered"})
+    main.model_status()
+    assert len(calls) == 1
+
+    # A failure thirty seconds old is still fresh enough to leave alone.
+    main._model_probe.update({"checked_at": now - 30, "answered": False,
+                              "status": 503, "detail": "HTTP 503"})
+    main.model_status()
+    assert len(calls) == 1
+
+
+def test_a_probe_that_hangs_is_abandoned(monkeypatch):
+    """The response never waits longer than the ceiling, and says so."""
+    from app import main
+    import time as _time
+
+    monkeypatch.setattr(main, "MODEL_PROBE_TIMEOUT", 0.1)
+    # Longer than the join window, so the probe really is abandoned.
+    monkeypatch.setattr(main, "_call_model",
+                        lambda: (_time.sleep(2.0), {"answered": True})[1])
+    main._model_probe.update({"checked_at": 0.0, "answered": None, "status": None,
+                              "detail": "not checked yet"})
+    monkeypatch.setenv("LLM_API_KEY", "a-key")
+
+    started = _time.monotonic()
+    status = main.model_status()
+    took = _time.monotonic() - started
+    assert status["answered"] is False
+    assert "no answer within" in status["detail"]
+    assert took < 1.0, "the request waited for the probe"
