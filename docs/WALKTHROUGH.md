@@ -36,7 +36,7 @@ you run it: "this is the same call their system would make when the courier mark
       -H 'content-type: application/json' \
       -d '{"awb":"<a fresh AWB from the sandbox>","tms_api_key":"<the sandbox key>"}'
 
-The customer gets one message, in the language of their city.
+The customer gets one message, in the language of their city, for the seven cities the pilot covers. Any other city falls back to English.
 
 Now reply as the customer, in Hinglish, with a date and a slot but no ceremony:
 
@@ -68,8 +68,9 @@ Click Sunday, the five-digit pincode, the refund, STOP, and "stop wasting my tim
 
 > Sunday is refused because nobody delivers on a Sunday. Five digits is refused because a
 > pincode is six. A refund is caught before the model is even consulted. STOP suppresses and
-> the customer is never messaged again. "Stop wasting my time" is not an opt-out, and the
-> conversation carries on politely, because being rude is not the same as unsubscribing.
+> the customer is never messaged again. "Stop wasting my time" is not an opt-out: the guard lets
+> it through, the machine asks one clarifying question and the conversation stays open, because
+> being rude is not the same as unsubscribing.
 
 Then use the "try your own" box with something they suggest, or with `15% off if I pay online
 now` if nobody suggests anything.
@@ -90,24 +91,31 @@ Send the same confirmation twice.
 
     curl -s -X POST .../messages -d '{"text":"haan sahi hai"}'
 
-> One write. The second call reused the key, and the courier's system deduplicated on it.
+> Nothing happens, and that is the answer. The conversation has already finished, so the second
+> message is answered from the record, not re-processed: no second write, no second booking. A
+> customer who taps send twice cannot book twice.
 
 Open `/writes`.
 
-> Every attempted write, with its key, its status, and what came back. This row says the same
-> key was used twice, which is what a retry looks like when it is safe.
+> One row for this conversation, one attempt, one key. The duplicate never reached this page,
+> because it never reached the delivery system.
 
-Open `/queue`, point at a row whose write is unknown.
+> The key matters in a different case, and it is the one that scares me: we send the write and
+> never hear back. It might have landed. So we do not retry, because a retry is how a courier
+> ends up with the same parcel twice in his run. The write is recorded as unknown, it goes to a
+> person, and the key is kept, so if they retry, the courier's own deduplication catches it.
 
-> This is the case that scares me most: we sent the write and never heard back. It might have
-> landed. So we do not retry, because a retry is how a courier ends up with the same parcel
-> twice in his run. It goes to a person, the key is preserved, and if they retry, the key makes
-> it safe.
+> I cannot create that failure live without breaking your sandbox, so it is one of seven tests
+> instead: the same event twice and concurrently, a write whose response never arrives, a
+> restart between the write and the reply, a malformed model reply, STOP followed by another
+> message, a takeover arriving mid-turn, and two customers interleaved.
 
-> Your hidden tests replay duplicate and failure cases, so I built those tests first. Seven of
-> them: the same event twice and concurrently, a write whose response never arrives, a restart
-> between the write and the reply, a malformed model reply, STOP followed by another message, a
-> takeover arriving mid-turn, and two customers interleaved.
+Open `/queue`.
+
+> And this is where anything the machine is not sure about ends up, oldest first, with the
+> machine's own reason on the row. Read-only by design: the only action here is taking one over,
+> which records who holds it and stops the machine answering. After that the conversation is a
+> person's.
 
 ## 13:00 - 17:00 The numbers, and where they are weak
 
@@ -155,9 +163,10 @@ The two rows that say "not measurable yet":
 ## Questions they will ask, and the answers
 
 **Why use a model at all when keywords get 89%?**
-Because the 11% is the part that costs money. The keyword version hands 21 of 300 to a human
-and gets 78% on conversations it has never seen; the model gets 92% on those. The model is not
-there to be clever, it is there to read Tamil and Hinglish phrasing a word list cannot.
+Because the misses are the part that costs money. On the 300, the keyword version hands 21
+conversations to a human. On the 50 it has never seen it gets 78% where the model gets 92%. The
+model is not there to be clever, it is there to read Tamil and Hinglish phrasing a word list
+cannot.
 
 **Why did accuracy drop from 100% to 92%?**
 Because the first set is the one the machine was built against. The second was written by
@@ -172,7 +181,8 @@ retry.
 
 **Two messages arrive at once?**
 One conversation per NDR, a per-conversation lock around the turn, and an idempotency key
-derived from the request rather than generated. Two identical messages produce one write; there
+derived from the request rather than generated. The lock is in-process, which is what one
+instance is; two instances would need the lock in the database, and the README says so. Two identical messages produce one write; there
 is a test that fires them simultaneously through a barrier and asserts one call reached the
 delivery system.
 
