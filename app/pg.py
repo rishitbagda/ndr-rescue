@@ -10,6 +10,7 @@ local runs keep using SQLite, so the suite stays offline and instant.
 """
 
 import json
+import threading
 
 import psycopg
 
@@ -54,11 +55,25 @@ LEDGER_COLUMNS = ("key", "awb", "action", "status", "attempts", "payload",
 class PgStore:
     backend = "postgres"
 
-    """One connection per operation. The host's pooler makes that cheap, and it
-    means a dropped connection is never a stale handle in a long-lived object."""
+    """A small pool of connections, shared by the threads that serve requests.
 
-    def __init__(self, url):
+    This used to be one connection per query, on the theory that the host's
+    pooler made that cheap. It does not: the database is a network hop away, the
+    handshake is paid on every call, and a page that reads the store twice paid
+    it twice. That is what made the pages slow.
+
+    The pool is deliberately tiny and hand-rolled: check a connection out, use
+    it, put it back. A connection the server has dropped is closed on the way
+    back rather than handed on, and the query that found it is retried once on a
+    fresh connection, which is safe here because every read is repeatable and
+    every write is idempotent on its key.
+    """
+
+    def __init__(self, url, pool_size=4):
         self.url = url
+        self.pool_size = pool_size
+        self._idle = []
+        self._pool_lock = threading.Lock()
         self._schema_ready = False
         # Not fatal: a paused free project or a database that is briefly down
         # should leave the service booting and answering /health, not crash-loop.
@@ -67,29 +82,63 @@ class PgStore:
         except psycopg.Error:
             pass
 
-    def _connect(self):
+    def _open(self):
         return psycopg.connect(self.url, autocommit=True)
+
+    def _borrow(self):
+        with self._pool_lock:
+            while self._idle:
+                conn = self._idle.pop()
+                if not conn.closed and not conn.broken:
+                    return conn
+        return self._open()
+
+    def _give_back(self, conn):
+        if conn.closed or conn.broken:
+            return
+        with self._pool_lock:
+            if len(self._idle) < self.pool_size:
+                self._idle.append(conn)
+                return
+        conn.close()
 
     def _ensure_schema(self):
         if self._schema_ready:
             return
-        with self._connect() as conn:
+        conn = self._borrow()
+        try:
             with conn.cursor() as cur:
                 cur.execute(SCHEMA)
+        finally:
+            self._give_back(conn)
         self._schema_ready = True
 
     def _run(self, sql, params=(), fetch=None):
         self._ensure_schema()
-        with self._connect() as conn:
+        try:
+            return self._query(sql, params, fetch)
+        except psycopg.OperationalError:
+            return self._query(sql, params, fetch)
+
+    def _query(self, sql, params=(), fetch=None):
+        conn = self._borrow()
+        try:
             with conn.cursor() as cur:
                 cur.execute(sql, params)
                 if fetch == "one":
                     return cur.fetchone()
                 if fetch == "all":
                     return cur.fetchall()
+        finally:
+            self._give_back(conn)
 
     def close(self):
-        """Nothing is held open between calls."""
+        """Close every idle connection. Tests use this; the app never does."""
+        with self._pool_lock:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            if not conn.closed:
+                conn.close()
 
     # --- conversations ----------------------------------------------------
 

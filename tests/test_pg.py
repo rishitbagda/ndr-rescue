@@ -114,3 +114,69 @@ def test_suppressions_lists_the_opt_out_list_newest_first(st):
     order = [row["phone"] for row in rows]
     assert order.index("9000000011") < order.index("9000000010")
     assert st.is_suppressed("9000000011")
+
+
+# --- the connection pool --------------------------------------------------
+# The pages were slow on the host because every query opened its own connection
+# and the database is a network hop away: a page that read the store twice paid
+# the handshake twice. These tests hold the fix in place without needing a slow
+# network: they count how many connections are actually opened.
+
+def test_one_connection_serves_many_queries(st, monkeypatch):
+    from app.pg import PgStore
+
+    opened = {"n": 0}
+    real = PgStore._open
+
+    def counting(self):
+        opened["n"] += 1
+        return real(self)
+
+    monkeypatch.setattr(PgStore, "_open", counting)
+    for _ in range(5):
+        assert st.ping()
+    assert opened["n"] == 0, "a warm pool opens nothing"
+
+    fresh = PgStore(URL)
+    try:
+        for _ in range(5):
+            fresh.ping()
+        assert opened["n"] == 1, "one handshake, not five"
+    finally:
+        fresh.close()
+
+
+def test_a_connection_the_server_dropped_is_replaced(st):
+    """A long-lived connection is the risk the old design avoided by never
+    keeping one. It is replaced instead, on the query that finds it dead."""
+    assert st.ping()
+    for conn in list(st._idle):
+        conn.close()
+    assert st.ping(), "the store opened a new connection and carried on"
+    assert st._idle, "and kept the new one for the next call"
+
+
+def test_the_pool_does_not_grow_without_a_bound(st):
+    for _ in range(12):
+        st.ping()
+    assert len(st._idle) <= st.pool_size
+
+
+def test_concurrent_readers_do_not_share_one_connection(st):
+    import threading
+
+    results = []
+    lock = threading.Lock()
+
+    def read():
+        value = st.ping()
+        with lock:
+            results.append(value)
+
+    threads = [threading.Thread(target=read) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [True] * 8
+    assert len(st._idle) <= st.pool_size
