@@ -10,6 +10,7 @@ write that is saved before it is sent.
 import datetime as dt
 
 from . import extract, policy, reply, state
+from .tms import Result as TmsResult
 
 # Which endpoint each outcome writes to, and which client method sends it.
 WRITE_ACTION = {
@@ -493,8 +494,16 @@ def write(conv, at, store, tms):
 
     store.bump(key, at)
     method = getattr(tms, WRITE_METHOD[outcome])
-    result = tms.opt_out(conv["awb"], key) if outcome == state.OPT_OUT \
-        else method(conv["awb"], payload, key)
+    try:
+        result = tms.opt_out(conv["awb"], key) if outcome == state.OPT_OUT \
+            else method(conv["awb"], payload, key)
+    except Exception:  # noqa: BLE001 - a raise is an unknown write, not a crash
+        # Tms.request already turns a lost response into known=False. This is the
+        # other way a call can fail: the client itself raises. Letting that out
+        # would 500 the request with the key saved and nobody having answered the
+        # customer, which is the worst of both. Same handling: unknown.
+        result = TmsResult(None, {"error": "the delivery system call raised"}, 1,
+                           known=False)
 
     conv = state.advance(conv, "write_attempted", at, key=key, action=action)
 

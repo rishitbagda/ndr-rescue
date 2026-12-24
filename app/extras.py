@@ -430,7 +430,12 @@ def dashboard_numbers(rows):
         outcomes[outcome or f"still open ({row.get('state')})"] += 1
         if row.get("state") == state.HUMAN_TAKEOVER:
             to_human += 1
-        if outcome in RESCUED:
+        # A conversation in HUMAN_TAKEOVER with an outcome on it is a write
+        # nobody knows the result of: the intent is recorded, the write is
+        # unknown. Counting that as a rescue is the dashboard claiming something
+        # the ledger cannot back, so it is counted where it belongs, in the
+        # handoff column.
+        if outcome in RESCUED and row.get("state") != state.HUMAN_TAKEOVER:
             rescued += 1
 
         turns = conv.get("turns") or []
