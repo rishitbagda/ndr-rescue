@@ -17,7 +17,7 @@ import time
 
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
 from . import extras, flow, policy, state, store as store_module, tms as tms_module
@@ -297,7 +297,8 @@ def last_message(conv, desk=False):
 
 
 def render_conversations(rows, desk=False, total=None, state_filter="",
-                         language="", brand="", q=""):
+                         language="", brand="", q="", demo_count=0,
+                         just_loaded=False):
     """The page as one string.
 
     Every value is escaped, including the message text: that is whatever a
@@ -308,8 +309,10 @@ def render_conversations(rows, desk=False, total=None, state_filter="",
     filtered = any((state_filter, language, brand, q))
     out = [f"<h1>Conversations</h1>\n",
            f'<p class="sub">{extras.filter_summary(len(rows), total, state_filter, language, brand, q)} '
-           "Read-only.</p>\n",
+           "Read-only apart from the demo button.</p>\n",
            extras.filter_form(state_filter, language, brand, q),
+           extras.demo_button(),
+           extras.demo_note(demo_count, just_loaded),
            f'<p class="sub">{extras.desk_note(desk)}</p>\n']
     if not rows and filtered:
         out.append('<p class="empty">Nothing matches that filter. '
@@ -327,7 +330,10 @@ def render_conversations(rows, desk=False, total=None, state_filter="",
             outcome = row.get("outcome")
             out.append(
                 "<tr>"
-                f'<td class="id">{extras.conversation_link(row.get("conversation_id"), desk)}</td>'
+                '<td class="id">'
+                + extras.conversation_link(row.get("conversation_id"), desk)
+                + (' <span class="outcome">demo</span>' if extras.is_demo(conv) else "")
+                + "</td>"
                 f'<td class="id">{extras.shown(row.get("awb"), desk)}</td>'
                 f'<td>{extras.shown(conv.get("brand") or "-", desk)}</td>'
                 f'<td>{extras.shown(row.get("state"), desk)}'
@@ -348,7 +354,8 @@ def render_conversations(rows, desk=False, total=None, state_filter="",
 @app.get("/conversations", response_class=HTMLResponse)
 def conversations(request: Request, key: str = "", desk: str = Cookie(default=""),
                   state_filter: str = Query(default="", alias="state"),
-                  language: str = "", brand: str = "", q: str = ""):
+                  language: str = "", brand: str = "", q: str = "",
+                  demo: str = ""):
     """Every conversation in the store, newest first, with filters.
 
     Read-only on purpose: one GET form, no JavaScript, and it calls nothing but
@@ -363,12 +370,26 @@ def conversations(request: Request, key: str = "", desk: str = Cookie(default=""
     unlocked = extras.desk_unlocked(key=key, cookie=desk)
     rows = store.recent()
     shown = extras.apply_filters(rows, state_filter, language, brand, q)
+    demo_count = sum(1 for row in rows if extras.is_demo(extras.payload_of(row)))
     response = HTMLResponse(render_conversations(
         shown, desk=unlocked, total=len(rows), state_filter=state_filter,
-        language=language, brand=brand, q=q))
+        language=language, brand=brand, q=q, demo_count=demo_count,
+        just_loaded=demo == "loaded"))
     if unlocked:
         extras.set_desk_cookie(response, secure=request.url.scheme == "https")
     return response
+
+
+@app.post("/conversations/demo")
+def load_demo():
+    """Load the six synthetic conversations, once.
+
+    The list is a GET page and stays read-only; this is the one POST the console
+    offers besides a takeover, and it only ever writes our own rows. It never
+    calls the delivery system, and a second press adds nothing.
+    """
+    extras.load_demo(store)
+    return RedirectResponse("/conversations?demo=loaded", status_code=303)
 
 
 # --- optional: the webhook the TMS can push to ----------------------------

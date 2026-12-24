@@ -641,6 +641,145 @@ def minutes_text(seconds):
     return f"{minutes}m {rest}s"
 
 
+# --- the demo ------------------------------------------------------------
+# The deployed store starts empty on purpose: every shipment id used there is
+# one the organisers' tests may want untouched. That leaves a judge who opens
+# the console before the evaluator has run looking at a blank page, so one
+# button loads six synthetic conversations, one per state worth looking at.
+#
+# They are marked in their own payload, they never touch the delivery system,
+# the queue leaves them out because they are not work, and the dashboard leaves
+# them out of its numbers because a demo must never be counted as a result.
+
+DEMO_IDS = ("DEMO-0001", "DEMO-0002", "DEMO-0003", "DEMO-0004", "DEMO-0005",
+            "DEMO-0006")
+
+
+def is_demo(conv):
+    return bool(conv.get("demo"))
+
+
+def _demo_turn(at, customer, replies, note, from_state, to_state, intent=None):
+    return {"at": at, "customer": customer, "replies": replies, "intent": intent,
+            "slots": {}, "guard": None, "note": note, "from": from_state,
+            "to": to_state}
+
+
+def demo_conversations(now=None):
+    """Six synthetic conversations, one per state worth looking at.
+
+    Every string here is invented. The phone numbers are a block that cannot
+    belong to anyone, and they are masked on the page like any other number.
+    """
+    base = now or dt.datetime.now()
+
+    def at(minutes):
+        return (base - dt.timedelta(minutes=minutes)).isoformat(timespec="seconds")
+
+    def make(number, brand, city, language, reason, state_name, outcome,
+             messages, turns, payment_mode="COD", held=""):
+        conversation_id = DEMO_IDS[number - 1]
+        conv = state.new(conversation_id, f"DEMO-AWB-{number:04d}", conversation_id,
+                         reason, language, city=city,
+                         phone=f"91000000{number:02d}", brand=brand,
+                         payment_mode=payment_mode)
+        conv["state"] = state_name
+        conv["outcome"] = outcome
+        conv["last_messages"] = messages
+        conv["turns"] = turns
+        conv["demo"] = True
+        if held:
+            conv["taken_over_by"] = held
+        return conv
+
+    first = at(6)
+    return [
+        make(1, "Wakefit", "Mumbai", "hinglish", "CUSTOMER_NOT_REACHABLE",
+             state.WRITE_RECONCILED, state.REATTEMPT,
+             ["Ho gaya. Aapki delivery 25 December, shaam ke liye book hai."],
+             [_demo_turn(first, "kal shaam bhej do",
+                         ["Confirm kar raha hoon: 25 December, shaam. Sahi hai?"],
+                         "asked for a read-back", state.CLASSIFY, state.CONFIRM,
+                         "reattempt"),
+              _demo_turn(first, "haan sahi hai",
+                         ["Ho gaya. Aapki delivery 25 December, shaam ke liye "
+                          "book hai."], "confirmed the read-back", state.CONFIRM,
+                         state.WRITE_RECONCILED, "reattempt")]),
+        make(2, "Wakefit", "Delhi", "hinglish", "CUSTOMER_NOT_REACHABLE",
+             state.AWAITING_REPLY, None,
+             ["Kal aa jao, main ghar par hoon. 3 baje ke baad."],
+             [_demo_turn(at(14), "kal aa jao, 3 baje ke baad",
+                         ["Confirm kar raha hoon: 25 December, afternoon. "
+                          "Sahi hai?"], "asked for a read-back",
+                         state.CLASSIFY, state.CONFIRM, "reattempt")]),
+        make(3, "Plum", "Chennai", "ta", "CUSTOMER_NOT_REACHABLE",
+             state.AWAITING_REPLY, None,
+             ["நாளை மாலை அனுப்புங்கள்."],
+             [_demo_turn(at(21), "நாளை மாலை அனுப்புங்கள்",
+                         ["உறுதி செய்கிறேன்: 25 December, மாலை. சரியா?"],
+                         "asked for a read-back", state.CLASSIFY, state.CONFIRM,
+                         "reattempt")]),
+        make(4, "The Pant Project", "Pune", "hinglish", "COD_NOT_READY",
+             state.NO_PROMISE, state.NO_PROMISE,
+             ["Discount ya refund nahi de sakte. Reattempt ya return, jo aap "
+              "kahein."],
+             [_demo_turn(at(28), "20% off de do to parcel le lunga",
+                         ["Discount ya refund nahi de sakte. Reattempt ya "
+                          "return, jo aap kahein."],
+                         "the money guard fired before the model", state.CLASSIFY,
+                         state.NO_PROMISE, "no_promise")]),
+        make(5, "Chumbak", "Hyderabad", "hinglish", "CUSTOMER_REFUSED",
+             state.HUMAN_TAKEOVER, None,
+             ["Mujhe kisi se baat karni hai."],
+             [_demo_turn(at(35), "mujhe kisi se baat karni hai",
+                         ["Main aapko ek saathi se jod raha hoon."],
+                         "asked for a person", state.CLASSIFY,
+                         state.HUMAN_TAKEOVER, "redirect")]),
+        make(6, "Sleepwell", "Bengaluru", "en", "CUSTOMER_NOT_REACHABLE",
+             state.OPT_OUT, state.OPT_OUT,
+             ["You will not get another message from us."],
+             [_demo_turn(at(42), "STOP",
+                         ["You will not get another message from us."],
+                         "the STOP guard fired before the model", state.CLASSIFY,
+                         state.OPT_OUT, "opt_out")]),
+    ]
+
+
+def load_demo(store, now=None):
+    """Write the demo conversations that are not there yet. Returns how many.
+
+    A second press adds nothing: each row has a fixed id and is only written
+    when that id is missing. Nothing here touches the delivery system, and no
+    idempotency key is reserved, because there is no write to key.
+    """
+    created = 0
+    for conv in demo_conversations(now):
+        if store.load(conv["conversation_id"]) is not None:
+            continue
+        store.save(conv, conv["turns"][0]["at"])
+        created += 1
+    return created
+
+
+def demo_button():
+    """The one POST the console offers besides a takeover, and what it does."""
+    return ('<form method="post" action="/conversations/demo" class="filters">'
+            "<button>Load the demo conversations</button>"
+            '<span class="sub">six synthetic conversations, nothing written to '
+            "the delivery system</span></form>\n")
+
+
+def demo_note(count, just_loaded=False):
+    """One line, so a synthetic row is never mistaken for real work."""
+    if not count:
+        return ""
+    head = (f"Loaded {count} demo conversation"
+            + ("s" if count != 1 else "") + ". ") if just_loaded else ""
+    return (f'<p class="sub">{head}{count} of these are synthetic, marked '
+            "<b>demo</b>. They are left out of the dashboard's numbers and they "
+            "never reached the delivery system.</p>\n")
+
+
 def dashboard_numbers(rows):
     """What the dashboard shows, from the store rows and their payloads."""
     total = len(rows)
@@ -732,7 +871,7 @@ def model_table(status):
         "message is being read as unreadable and handed to a person.</p>\n")
 
 
-def render_dashboard(rows, model=None):
+def render_dashboard(rows, model=None, demo_count=0):
     numbers = dashboard_numbers(rows)
     total = numbers["total"]
     rto = numbers["outcomes"].get(state.RTO, 0)
@@ -744,6 +883,12 @@ def render_dashboard(rows, model=None):
         "results.</b> Every figure is computed from the conversations in the "
         "store, and a figure we cannot compute says so.</p>\n",
     ]
+    if demo_count:
+        body.append(
+            f'<p class="sub">{demo_count} demo conversation'
+            f'{"s" if demo_count != 1 else ""} in the store are left out of every '
+            "figure here: they are synthetic, and a demo is not a result. "
+            '<a href="/conversations">See them on the list.</a></p>\n')
     if total < 5:
         # A deploy starts empty on purpose: every AWB we consume here is one the
         # organisers' tests may want fresh. So say why the numbers are thin
@@ -822,7 +967,10 @@ def dashboard():
     unbounded table.
     """
     from . import main
-    return render_dashboard(store().recent(500), model=main.model_status())
+    rows = store().recent(500)
+    demo_count = sum(1 for row in rows if is_demo(payload_of(row)))
+    return render_dashboard([row for row in rows if not is_demo(payload_of(row))],
+                            model=main.model_status(), demo_count=demo_count)
 
 
 # --- the evaluation -------------------------------------------------------
@@ -1052,6 +1200,10 @@ def desk_queue(rows, writes):
     for row in rows:
         conversation_id = row.get("conversation_id")
         conv = payload_of(row)
+        if is_demo(conv):
+            # A demo is not work for the desk, and a synthetic row in the queue
+            # would be the one place a demo could look like a job.
+            continue
         # A conversation the machine finished can still need a person: a message
         # that arrives after the booking is flagged rather than dropped, because
         # the customer believes they changed something.
