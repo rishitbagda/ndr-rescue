@@ -85,3 +85,27 @@ def test_home_is_in_the_nav_on_every_page(client):
                  "/guards", "/templates"):
         body = api.get(path).text
         assert 'href="/"' in body or '<span class="here">Home</span>' in body, path
+
+
+def test_the_model_row_comes_first_and_names_the_model(client):
+    """The pair is the point: what it does with a model, then what it does
+    without one. Leading with the no-model number undersells the work."""
+    api, st = client
+    body = api.get("/").text
+    live = json.load(open(os.path.join(ROOT, "eval", "report-live-heldout.json"),
+                          encoding="utf-8"))
+
+    assert live["extractor"] == "live"
+    assert live["model"] in body
+    assert f'{live["right"]}/{live["total"]}' in body
+
+    model_at = body.index("the model (")
+    baseline_at = body.index("keyword baseline only")
+    assert model_at < baseline_at, "the model row is read first"
+
+
+def test_each_set_has_two_rows(client):
+    api, st = client
+    body = api.get("/").text
+    assert body.count("keyword baseline only") == 2
+    assert body.count("the model (") == 2

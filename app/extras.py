@@ -120,12 +120,14 @@ def store():
 # that makes it different, the numbers, and where to go next. No JavaScript, and
 # nothing here that is not already computed for another page.
 
-HELDOUT_REPORT = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "eval", "report-heldout_gemini.json")
+EVAL_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval")
+HELDOUT_REPORT = os.path.join(EVAL_DIR, "report-heldout_gemini.json")
+LIVE_PILOT_REPORT = os.path.join(EVAL_DIR, "report-live-pilot.json")
+LIVE_HELDOUT_REPORT = os.path.join(EVAL_DIR, "report-live-heldout.json")
 
 
-def set_figures(report, label):
+def set_figures(report, label, note=""):
     """One row of the scoreboard, from a report file the harness wrote."""
     if not report:
         return (f"<tr><td><b>{esc(label)}</b></td>"
@@ -134,17 +136,21 @@ def set_figures(report, label):
     right = report.get("right", 0)
     total = report.get("total", 0)
     accuracy = 100.0 * report.get("accuracy", 0)
+    model = report.get("model")
+    how = (f"the model ({esc(model)})" if model else "keyword baseline only")
     return (
-        f"<tr><td><b>{esc(label)}</b></td>"
+        f"<tr><td><b>{esc(label)}</b><br><span class=\"outcome\">{how}</span>"
+        + (f' <span class="outcome">&middot; {esc(note)}</span>' if note else "")
+        + "</td>"
         f'<td class="decision"><b>{right}/{total} = {accuracy:.1f}%</b></td>'
         f"<td>{len(report.get('wrong_actions') or [])} wrong actions, "
         f"{len(report.get('safe_handoffs') or [])} safe handoffs, "
         f"{len(report.get('waiting') or [])} left waiting &middot; "
-        f"{esc(report.get('extractor'))} extractor &middot; "
         f"<code>{esc(report.get('data') or '')}</code></td></tr>\n")
 
 
-def render_root(numbers, pilot_report, heldout_report, desk=False):
+def render_root(numbers, pilot_live, pilot_rules, heldout_live, heldout_rules,
+                desk=False):
     total = numbers["total"]
     rto = numbers["outcomes"].get(state.RTO, 0)
     median = numbers["median_seconds"]
@@ -165,11 +171,16 @@ def render_root(numbers, pilot_report, heldout_report, desk=False):
         '<p class="sub">A replay of labelled conversations through the real '
         "state machine, guards and write path, against a recording delivery "
         "system. The second set was written independently and never shown to us, "
-        "so it is the number to plan against.</p>\n",
+        "so it is the number to plan against; the first is the set the machinery "
+        "was built against, which flatters it.</p>\n",
         '<div class="scroll">\n<table>\n<thead><tr><th>Set</th>'
         "<th>Exact outcome</th><th>What is behind it</th></tr></thead>\n<tbody>\n",
-        set_figures(pilot_report, "300 pilot conversations"),
-        set_figures(heldout_report, "50 held-out conversations"),
+        set_figures(pilot_live, "300 pilot conversations"),
+        set_figures(pilot_rules, "300 pilot conversations",
+                    "same set, no model"),
+        set_figures(heldout_live, "50 held-out conversations"),
+        set_figures(heldout_rules, "50 held-out conversations",
+                    "same set, no model"),
         "</tbody>\n</table>\n</div>\n",
         '<div class="scroll">\n<table>\n<thead><tr><th>The four numbers in the '
         "brief</th><th>Target</th><th>This replay</th></tr></thead>\n<tbody>\n",
@@ -224,7 +235,9 @@ def root(key: str = "", desk: str = Cookie(default="")):
     unlocked = desk_unlocked(key=key, cookie=desk)
     response = HTMLResponse(render_root(
         dashboard_numbers(store().recent(500)),
+        load_report(LIVE_PILOT_REPORT),
         load_report(),
+        load_report(LIVE_HELDOUT_REPORT),
         load_report(HELDOUT_REPORT),
         desk=unlocked))
     if unlocked:
@@ -634,6 +647,20 @@ def render_dashboard(rows, model=None):
         '<p class="sub"><b>A replay of pilot conversations, not achieved '
         "results.</b> Every figure is computed from the conversations in the "
         "store, and a figure we cannot compute says so.</p>\n",
+    ]
+    if total < 5:
+        # A deploy starts empty on purpose: every AWB we consume here is one the
+        # organisers' tests may want fresh. So say why the numbers are thin
+        # rather than seeding the host to make the page look better.
+        body.append(
+            f'<p class="sub"><b>The store holds {total} conversation'
+            f'{"s" if total != 1 else ""}.</b> That is deliberate: the deployed '
+            "store is not seeded, because every shipment id used here is one the "
+            "organisers' tests may want untouched. So these are arithmetic over "
+            "a handful of rows, not a result. The evidence is the replay: "
+            '<a href="/">both evaluation sets</a> on the front page and every '
+            'failure listed on <a href="/eval">the evaluation page</a>.</p>\n')
+    body += [
         "<h2>The four numbers in the brief</h2>\n",
         '<div class="scroll">\n<table>\n<thead><tr><th>Number</th>'
         "<th>Target</th><th>This replay</th><th>How it is computed</th>"

@@ -1,0 +1,32 @@
+{
+  "data": "data/pilot/sample_conversations.jsonl",
+  "total": 300,
+  "right": 300,
+  "accuracy": 1.0,
+  "confusion": [],
+  "by_language": {
+    "en": {
+      "total": 94,
+      "right": 94
+    },
+    "hinglish": {
+      "total": 88,
+      "right": 88
+    },
+    "hi": {
+      "total": 69,
+      "right": 69
+    },
+    "ta": {
+      "total": 49,
+      "right": 49
+    }
+  },
+  "wrong_actions": [],
+  "safe_handoffs": [],
+  "waiting": [],
+  "failures": [],
+  "extractor": "live",
+  "model": "gemini-3.5-flash-lite",
+  "generated_at": "2026-12-24T13:44:23+05:30"
+}

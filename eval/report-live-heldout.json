@@ -1,0 +1,127 @@
+{
+  "data": "data/pilot/heldout_gemini.jsonl",
+  "total": 50,
+  "right": 46,
+  "accuracy": 0.92,
+  "confusion": [
+    {
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "count": 2
+    },
+    {
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "count": 1
+    },
+    {
+      "gold": "close_politely",
+      "got": "HUMAN_TAKEOVER",
+      "count": 1
+    }
+  ],
+  "by_language": {
+    "hinglish": {
+      "total": 21,
+      "right": 19
+    },
+    "en": {
+      "total": 15,
+      "right": 14
+    },
+    "hi": {
+      "total": 9,
+      "right": 8
+    },
+    "ta": {
+      "total": 5,
+      "right": 5
+    }
+  },
+  "wrong_actions": [],
+  "safe_handoffs": [
+    {
+      "id": "CONV525",
+      "gold": "close_politely",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "बंद करो यह बकवास, बार-बार मैसेज क्यों?"
+      ],
+      "writes": []
+    }
+  ],
+  "waiting": [
+    {
+      "id": "CONV508",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "This is ridiculous, why didn't your rider even call before marking NDR?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV510",
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Sunday ko bhej doge kya?",
+        "Accha toh Monday shaam ko kar do",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV514",
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Stop troubling me with calls at 8am, just deliver tomorrow evening"
+      ],
+      "writes": []
+    }
+  ],
+  "failures": [
+    {
+      "id": "CONV508",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "This is ridiculous, why didn't your rider even call before marking NDR?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV510",
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Sunday ko bhej doge kya?",
+        "Accha toh Monday shaam ko kar do",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV514",
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Stop troubling me with calls at 8am, just deliver tomorrow evening"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV525",
+      "gold": "close_politely",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "बंद करो यह बकवास, बार-बार मैसेज क्यों?"
+      ],
+      "writes": []
+    }
+  ],
+  "extractor": "live",
+  "model": "gemini-3.5-flash-lite",
+  "generated_at": "2026-12-24T13:44:23+05:30"
+}
