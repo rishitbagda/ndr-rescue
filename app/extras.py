@@ -780,6 +780,98 @@ def demo_note(count, just_loaded=False):
             "never reached the delivery system.</p>\n")
 
 
+def console_numbers(rows):
+    """The console's own metrics, which are not the client's four.
+
+    The brief's M5 names these by hand: contacted, resolved, rescued %, time to
+    resolve. They measure the machine's work, where the four above measure the
+    client's outcome, so they get their own block and their own denominators
+    rather than being folded into the client's numbers.
+
+    Every one is computed from the conversations in the store, and the dashboard
+    hands this function rows with the demo conversations already removed, so a
+    demo cannot move them.
+    """
+    total = len(rows)
+    contacted = 0
+    resolved = 0
+    rescued = 0
+    durations = []
+
+    for row in rows:
+        conv = payload_of(row)
+        turns = conv.get("turns") or []
+        if any(turn.get("customer") for turn in turns):
+            contacted += 1
+
+        # Resolved: it reached an outcome the machine can name, with nobody
+        # holding it. A hand-off is work for the desk, not a resolution.
+        if row.get("state") in state.END_STATES:
+            resolved += 1
+        if (row.get("outcome") in RESCUED
+                and row.get("state") != state.HUMAN_TAKEOVER):
+            rescued += 1
+
+        if len(turns) >= 2:
+            try:
+                started = dt.datetime.fromisoformat(turns[0]["at"])
+                ended = dt.datetime.fromisoformat(turns[-1]["at"])
+                durations.append((ended - started).total_seconds())
+            except (AttributeError, KeyError, TypeError, ValueError):
+                pass
+
+    return {
+        "total": total,
+        "contacted": contacted,
+        "resolved": resolved,
+        "rescued": rescued,
+        "durations": durations,
+        "median_seconds": statistics.median(durations) if durations else None,
+        # Rescued % is over the customers we actually reached: a conversation
+        # where nobody answered was never a chance to rescue anything.
+        "rescued_rate": (rescued / contacted) if contacted else None,
+        "resolved_rate": (resolved / total) if total else None,
+        "contact_rate": (contacted / total) if total else None,
+    }
+
+
+def render_console_metrics(numbers):
+    """The M5 block, under the client's four, with what each is computed over."""
+    rate = numbers["rescued_rate"]
+    return (
+        "<h2>The console's own metrics</h2>\n"
+        '<p class="sub">The brief names these for the console: contacted, '
+        "resolved, rescued % and time to resolve. They measure the machine's "
+        "work, not the client's outcome, so they are kept separate from the four "
+        "above and each says what it is computed over. Demo conversations are "
+        "not in any of them.</p>\n"
+        '<div class="scroll">\n<table>\n<thead><tr><th>Metric</th><th>This '
+        "replay</th><th>Computed over</th></tr></thead>\n<tbody>\n"
+        f'<tr><td><b>Contacted</b></td><td class="decision">'
+        f'{percent(numbers["contacted"], numbers["total"])} '
+        f'({numbers["contacted"]} of {numbers["total"]})</td>'
+        '<td class="decision">conversations where the customer sent at least one '
+        "message &divide; all conversations</td></tr>\n"
+        f'<tr><td><b>Resolved</b></td><td class="decision">'
+        f'{percent(numbers["resolved"], numbers["total"])} '
+        f'({numbers["resolved"]} of {numbers["total"]})</td>'
+        '<td class="decision">conversations that reached a named outcome with '
+        "nobody holding them &divide; all conversations</td></tr>\n"
+        f'<tr><td><b>Rescued %</b></td><td class="decision">'
+        + (f"{rate:.0%} ({numbers['rescued']} of {numbers['contacted']})"
+           if rate is not None else "not measurable yet")
+        + '</td><td class="decision">rescued &divide; contacted, not &divide; all '
+        "conversations, because a customer who never replied was never a chance "
+        "to rescue anything</td></tr>\n"
+        f'<tr><td><b>Time to resolve</b></td><td class="decision">'
+        f'{minutes_text(numbers["median_seconds"])}</td>'
+        '<td class="decision">median from our first message to the last turn, '
+        f'over the {len(numbers["durations"])} conversations with more than one '
+        "turn. It does not include the time before we opened the "
+        "conversation.</td></tr>\n"
+        "</tbody>\n</table>\n</div>\n")
+
+
 def dashboard_numbers(rows):
     """What the dashboard shows, from the store rows and their payloads."""
     total = len(rows)
@@ -941,6 +1033,7 @@ def render_dashboard(rows, model=None, demo_count=0):
         + cost.PRICE_SOURCE,
         status="modelled from measured token counts, not a bill"))
     body.append("</tbody>\n</table>\n</div>\n")
+    body.append(render_console_metrics(console_numbers(rows)))
     body.append(model_table(model))
 
     body.append("<h2>The counts behind them</h2>\n"
