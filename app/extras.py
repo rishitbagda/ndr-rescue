@@ -13,6 +13,7 @@ No JavaScript and no templates package. Every page is a string, and every value
 that came from a customer goes through esc() first.
 """
 
+import collections
 import csv
 import datetime as dt
 import hashlib
@@ -22,6 +23,7 @@ import io
 import json
 import os
 import re
+import statistics
 
 from urllib.parse import parse_qs
 
@@ -90,8 +92,9 @@ def esc(value):
 
 def nav(here):
     """One line of links, so a page is never a dead end."""
-    items = (("Conversations", "/conversations"), ("Guards", "/guards"),
-             ("Templates", "/templates"), ("Export CSV", "/export.csv"))
+    items = (("Conversations", "/conversations"), ("Dashboard", "/dashboard"),
+             ("Guards", "/guards"), ("Templates", "/templates"),
+             ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
     return '<p class="nav">' + " &middot; ".join(links) + "</p>\n"
@@ -377,6 +380,162 @@ def conversation(conversation_id: str, key: str = "",
     if unlocked:
         set_desk_cookie(response)
     return response
+
+
+# --- the dashboard --------------------------------------------------------
+# The client's four numbers, computed from the conversations in the store and
+# nothing else. Where a number needs data we do not have, it says so: a made-up
+# figure on this page would be worse than a gap.
+
+RESCUED = (state.REATTEMPT, state.ADDRESS_UPDATE, state.PREPAID)
+
+TARGET_RTO = 24.0          # under 24%, down from the client's 31%
+RTO_BASELINE = 31.0        # the client's own number, from the brief
+TARGET_REATTEMPT = 70.0    # above 70%
+TARGET_MINUTES = 120       # under two hours
+TARGET_COST = 10           # under ten rupees per rescued shipment
+
+
+def percent(part, whole):
+    return f"{(100.0 * part / whole):.1f}%" if whole else "-"
+
+
+def minutes_text(seconds):
+    if seconds is None:
+        return "-"
+    minutes, rest = divmod(int(round(seconds)), 60)
+    if minutes >= 60:
+        return f"{minutes // 60}h {minutes % 60}m"
+    return f"{minutes}m {rest}s"
+
+
+def dashboard_numbers(rows):
+    """What the dashboard shows, from the store rows and their payloads."""
+    total = len(rows)
+    outcomes = collections.Counter()
+    to_human = 0
+    rescued = 0
+    durations = []
+    reattempts = 0
+    booked = 0
+
+    for row in rows:
+        conv = payload_of(row)
+        outcome = row.get("outcome") or ""
+        outcomes[outcome or f"still open ({row.get('state')})"] += 1
+        if row.get("state") == state.HUMAN_TAKEOVER:
+            to_human += 1
+        if outcome in RESCUED:
+            rescued += 1
+
+        turns = conv.get("turns") or []
+        if len(turns) >= 2:
+            try:
+                started = dt.datetime.fromisoformat(turns[0]["at"])
+                ended = dt.datetime.fromisoformat(turns[-1]["at"])
+                durations.append((ended - started).total_seconds())
+            except (AttributeError, KeyError, TypeError, ValueError):
+                pass
+
+        if outcome == state.REATTEMPT:
+            reattempts += 1
+            if any(write["status"] == "done" for write in writes_for(conv)):
+                booked += 1
+
+    return {
+        "total": total,
+        "outcomes": outcomes,
+        "to_human": to_human,
+        "rescued": rescued,
+        "durations": durations,
+        "median_seconds": statistics.median(durations) if durations else None,
+        "reattempts": reattempts,
+        "booked": booked,
+    }
+
+
+def target_row(name, target, value, how, status=""):
+    mark = f'<span class="outcome">{esc(status)}</span>' if status else ""
+    return (f'<tr><td><b>{esc(name)}</b></td><td>{esc(target)}</td>'
+            f'<td class="decision">{value} {mark}</td>'
+            f'<td class="decision">{how}</td></tr>\n')
+
+
+def render_dashboard(rows):
+    numbers = dashboard_numbers(rows)
+    total = numbers["total"]
+    rto = numbers["outcomes"].get(state.RTO, 0)
+    median = numbers["median_seconds"]
+
+    body = [
+        "<h1>Dashboard</h1>\n",
+        '<p class="sub"><b>A replay of pilot conversations, not achieved '
+        "results.</b> Every figure is computed from the conversations in the "
+        "store, and a figure we cannot compute says so.</p>\n",
+        "<h2>The four numbers in the brief</h2>\n",
+        '<div class="scroll">\n<table>\n<thead><tr><th>Number</th>'
+        "<th>Target</th><th>This replay</th><th>How it is computed</th>"
+        "</tr></thead>\n<tbody>\n",
+    ]
+
+    body.append(target_row(
+        "Return to origin", f"under {TARGET_RTO:.0f}%, from {RTO_BASELINE:.0f}%",
+        f"{percent(rto, total)} ({rto} of {total})",
+        "conversations that ended in a return &divide; all conversations"))
+    body.append(target_row(
+        "Re-attempt success", f"above {TARGET_REATTEMPT:.0f}%",
+        f"not measurable yet",
+        f"a re-attempt succeeded when the parcel is delivered on the new "
+        f"attempt, which needs the courier's next run and is not stored. What "
+        f"we can count: {numbers['booked']} of {numbers['reattempts']} "
+        f"re-attempts had the write accepted by the delivery system.",
+        status="needs courier data"))
+    body.append(target_row(
+        "Median time to resolve", f"under {TARGET_MINUTES // 60} hours",
+        f"{minutes_text(median)} (median of {len(numbers['durations'])})"
+        if median is not None else "not measurable yet",
+        "from our first message to the last turn of the conversation. It does "
+        "not include the time before we opened the conversation."))
+    body.append(target_row(
+        "Cost per rescued shipment", f"under Rs {TARGET_COST}",
+        "not measurable yet",
+        "(model spend + hosting for the window) &divide; rescued conversations. "
+        "Neither the spend nor the hosting bill is stored, so there is no "
+        "figure to show.",
+        status="needs billing data"))
+    body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append("<h2>The counts behind them</h2>\n"
+                '<div class="scroll">\n<table>\n<tbody>\n')
+    for label, value in (
+        ("Conversations in the store", total),
+        ("Rescued (a new attempt, a corrected address, or prepaid)",
+         numbers["rescued"]),
+        ("Went to a human", numbers["to_human"]),
+    ):
+        body.append(f'<tr><td class="id" style="width:420px">{esc(label)}</td>'
+                    f'<td class="decision"><b>{value}</b></td></tr>\n')
+    body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append("<h2>Outcome split</h2>\n"
+                '<div class="scroll">\n<table>\n<thead><tr><th>Outcome</th>'
+                "<th>Conversations</th><th>Share</th></tr></thead>\n<tbody>\n")
+    for outcome, count in numbers["outcomes"].most_common():
+        body.append(f"<tr><td>{esc(outcome)}</td><td>{count}</td>"
+                    f"<td>{percent(count, total)}</td></tr>\n")
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page("NDR rescue: dashboard", "/dashboard", "".join(body))
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+def dashboard():
+    """The four numbers from the brief, and an honest gap where they are missing.
+
+    Read-only and cheap: it reads the conversation list once and does arithmetic.
+    The row limit is the same 500 the page can show, so a request never walks an
+    unbounded table.
+    """
+    return render_dashboard(store().recent(500))
 
 
 # --- the guards -----------------------------------------------------------
