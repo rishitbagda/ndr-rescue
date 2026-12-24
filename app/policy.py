@@ -226,6 +226,28 @@ def looks_like_address(text):
     return any(len(p) == 6 for p in pincodes(text))
 
 
+def _usable_landmark(text):
+    """A landmark, or nothing. A pincode is not a landmark."""
+    text = text.strip(" :,-")
+    if not any(ch.isalpha() for ch in text):
+        return ""
+    if any(len(p) == 6 and p in text for p in pincodes(text)):
+        return ""
+    text = text.replace("pincode", "").replace("पिनकोड", "").strip(" :,-")
+    return text[:60]
+
+
+# Where the landmark sits relative to its marker depends on the language, and
+# that is a fact about the language rather than a word list: English and
+# Hinglish put "near" before the landmark, Hindi and Tamil put the marker after
+# it. Reading only the English order took the words *after* the marker, which in
+# "மந்திர் அருகில், 641001" is the pincode, so a Tamil or Hindi customer's
+# landmark was written to the delivery system as their own pincode.
+_LANDMARK_LABEL_CUES = ("landmark ", "landmark:", "அடையாளம்", "near ", "nearby ")
+_LANDMARK_POST_CUES = ("அருகில்", "के पास", "के बगल", "ke paas", "ke pass",
+                       "ke bagal", " pas ")
+
+
 def parse_address(text):
     """Read an address turn here, without the model.
 
@@ -239,22 +261,33 @@ def parse_address(text):
         out["pincode"] = found[-1]
 
     low = text.lower()
-    for cue in ("landmark ", "landmark:", "near ", "nearby ", "ke paas",
-                "ke pass", "ke bagal", " pas ", "के पास", "அருகில்", "அடையாளம்"):
+    for cue in _LANDMARK_LABEL_CUES:
         index = low.find(cue)
-        if index >= 0:
-            tail = text[index + len(cue):].lstrip(" :,-")
-            landmark = tail.split(",")[0].strip()
-            landmark = landmark.replace("pincode", "").replace("पिनकोड", "").strip()
+        if index < 0:
+            continue
+        landmark = _usable_landmark(text[index + len(cue):].split(",")[0])
+        if landmark:
+            out["landmark"] = landmark
+        break
+
+    if "landmark" not in out:
+        for cue in _LANDMARK_POST_CUES:
+            index = low.find(cue)
+            if index < 0:
+                continue
+            after = _usable_landmark(text[index + len(cue):].split(",")[0])
+            before = _usable_landmark(text[:index].rsplit(",", 1)[-1])
+            landmark = after or before
             if landmark:
-                out["landmark"] = landmark[:60]
+                out["landmark"] = landmark
             break
 
     # The house number is the segment that says it is one. Taking the first
     # segment gets "The address is wrong. Flat 302" instead of "Flat 302".
     for segment in text.split(","):
         low = segment.lower()
-        for cue in ("flat", "house", "plot", "b-", "h.no", "no."):
+        for cue in ("flat", "house", "plot", "b-", "h.no", "no.",
+                    "வீட்டு", "மனை", "मकान", "फ्लैट"):
             index = low.find(cue)
             if index >= 0:
                 out["house"] = segment[index:].strip()[:80]

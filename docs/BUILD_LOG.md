@@ -259,3 +259,40 @@ after this deploys will name it. Until then the two candidates are a per-minute
 token limit on the host's key (a ping is a handful of tokens, a classification is
 hundreds) and something about the JSON-mode payload from that host. The retry and
 the fallback ride out the first; the second would show as a 4xx on the turn.
+
+## Tamil, and what the twelve misses actually were
+
+The pilot's Tamil conversations score 37 of 49 on the keyword baseline and 49 of
+49 on the model. Every one of the twelve misses is the same shape: a Tamil
+sentence the baseline has no vocabulary for becomes `unknown`, `unknown` gets one
+clarifying turn, and the next message hands the customer to a person. Four are
+the cricket question, four are refusals ("I never ordered this, cancel it" and "I
+don't want it, send it back"), three are the prepaid ask and one more is a
+refusal. All twelve are extraction. None is a state or guard bug: the flow does
+the right thing with an `unknown`, which is the point of having a handover.
+
+That is why there is no Tamil patch in the classifier. Adding Tamil words to a
+frozen baseline would move a number and teach the system nothing: the baseline is
+not what runs. On the same 49 conversations the model scores 49 of 49, and on the
+held-out set it scores 5 of 5 in Tamil while missing four elsewhere (three
+Hinglish, one English), so Tamil is not where the model is weak. The number the
+eval prints for Tamil measures the baseline, and it stays where it is.
+
+**The Tamil defect that was real, and was also Hindi's.** An address turn is read
+here rather than by a model, and `parse_address` looked for the landmark only in
+the English order, where "near" comes before the place. Hindi and Tamil put the
+marker after it, so "மந்திர் அருகில், 641001" and "मंदिर के पास, 110001" took the
+words *after* the marker, which is the pincode, and wrote the customer's own
+pincode into the landmark field of the address sent to the delivery system. The
+same bug hit Hinglish ("mandir ke paas"). Nothing tested `parse_address` at all,
+which is why it survived: eight tests now do, including one that drives the whole
+turn in Tamil from the opening to the write, and removing the postpositional cues
+fails five of them.
+
+**One asymmetry found and deliberately not patched.** The guards for STOP, abuse
+and money are English and Hinglish phrase lists, so a Tamil "stop messaging me"
+is not caught by the guard and depends on the model reading it. It is not patched
+with Tamil words because "வேண்டாம்" is the same word in "don't send me messages"
+and "I don't want the parcel", and a wrong STOP silences a customer for good.
+Money is safe regardless of the guard: `allowed_write` refuses every money-shaped
+outcome, so no gap in that list can spend anything.
