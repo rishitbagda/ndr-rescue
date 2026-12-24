@@ -4,8 +4,15 @@ One page. If you read only one section, read "The model is a parser".
 
 ## The model is a parser
 
-`app/extract.py` is the only file that calls a language model. It sends one
-customer message and gets back an intent and a few slots:
+`app/extract.py` is the only file that calls a language model on a decision
+path. There is one other call, in `app/main.py`: the dashboard's health probe
+makes a tiny request so the page can say whether the model answered. It reads
+nothing, decides nothing and writes nothing; if it fails, the page says so and
+the conversation path is exactly as it was. It is named here because "one file
+calls a model" is the kind of sentence a reader checks with grep, and grep finds
+two.
+
+`extract.py` sends one customer message and gets back an intent and a few slots:
 
     {"intent": "reattempt", "slots": {"date": "2026-12-25", "slot": "evening"},
      "language": "hi", "script": "latin"}

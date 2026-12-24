@@ -184,74 +184,116 @@ def send_message(conversation_id: str, body: MessageIn):
 # configured model answered the last probe. Once, cached, and never blocking the
 # response for more than the probe's own timeout.
 
+# The probe asks the same question a customer message asks - JSON mode, zero
+# temperature - because a one-token "ping" can pass while every real request
+# fails, and on 24 December that is exactly what this row did: "answered" all
+# afternoon while the deployed service read every message as unreadable. It is
+# re-run on a page load and trusted for a minute, so the row cannot go stale
+# without saying so.
 MODEL_PROBE_TIMEOUT = 5.0
-MODEL_PROBE_EVERY = 10 * 60          # a good answer is trusted for ten minutes
-MODEL_PROBE_AFTER_FAILURE = 60       # a bad one is re-checked after a minute
+MODEL_PROBE_EVERY = 60
 _model_probe = {"checked_at": 0.0, "answered": None, "status": None,
-                "detail": "not checked yet"}
+                "name": None, "detail": "not checked yet"}
 _model_probe_lock = threading.Lock()
 
 
 def _call_model():
-    """One tiny completion. Written into the dict it returns."""
+    """One tiny completion per model in the chain, in order.
+
+    The probe walks the same chain classify walks, so a row that says "answered"
+    means a customer message would have been read, not just that the configured
+    model is reachable. The name it reports is the model that actually answered.
+
+    """
     import httpx
 
+    from . import extract
+
     out = {}
+    base = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1")
+    headers = {"Authorization": f"Bearer {os.environ.get('LLM_API_KEY', '')}"}
+    chain = extract.model_chain()
+    first_status = None
     try:
-        with httpx.Client(
-                base_url=os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
-                headers={"Authorization":
-                         f"Bearer {os.environ.get('LLM_API_KEY', '')}"},
-                timeout=MODEL_PROBE_TIMEOUT) as client:
-            response = client.post("/chat/completions", json={
-                "model": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
-                "max_tokens": 1,
-                "messages": [{"role": "user", "content": "ping"}],
-            })
-        out["status"] = response.status_code
-        out["answered"] = response.status_code == 200
-        out["detail"] = ("answered" if out["answered"]
-                         else f"HTTP {response.status_code}")
+        with httpx.Client(base_url=base, headers=headers,
+                          timeout=MODEL_PROBE_TIMEOUT) as client:
+            for name in chain:
+                try:
+                    response = client.post("/chat/completions", json={
+                        "model": name,
+                        "temperature": 0,
+                        "max_tokens": 16,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{"role": "user", "content":
+                                      'Reply with {"ok": true} as JSON.'}],
+                    })
+                    if response.status_code == 400:
+                        # The same fallback classify uses: a provider that
+                        # rejects response_format is not a provider that is down.
+                        response = client.post("/chat/completions", json={
+                            "model": name,
+                            "temperature": 0,
+                            "max_tokens": 16,
+                            "messages": [{"role": "user", "content":
+                                          'Reply with {"ok": true} as JSON.'}],
+                        })
+                except Exception as error:  # health must never raise
+                    out.update({"answered": False, "status": None, "name": chain[0],
+                                "detail": type(error).__name__})
+                    return out
+                if first_status is None:
+                    first_status = response.status_code
+                if response.status_code == 200:
+                    out.update({"answered": True, "status": 200, "name": name,
+                                "detail": ("answered" if name == chain[0] else
+                                           f"answered by the fallback {name} "
+                                           f"(the configured model said HTTP "
+                                           f"{first_status})")})
+                    return out
+                out.update({"answered": False, "status": response.status_code,
+                            "name": chain[0],
+                            "detail": f"HTTP {response.status_code}"})
     except Exception as error:  # health must never raise
-        out["answered"] = False
-        out["detail"] = type(error).__name__
+        out.update({"answered": False, "status": None, "name": chain[0],
+                    "detail": type(error).__name__})
     return out
 
 
 def model_status():
-    """Whether the configured model answered the last check. Cached for ten
-    minutes, and the probe is abandoned after two seconds rather than holding the
-    health response open."""
+    """Whether a customer message would be read right now.
+
+    Re-checked on a page load, cached for a minute, and abandoned rather than
+    holding the page open. The row shows how old the check is, because the
+    failure this guards against is silent: the service answers 200 while every
+    message is handed to a person.
+    """
     name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     now = time.time()
     with _model_probe_lock:
-        # A failure is cached for a minute, not ten: one slow call at a bad moment
-        # would otherwise leave the row saying "did not answer" for ten minutes
-        # while the model is fine, and a false alarm on this row is worse than no
-        # row at all.
-        fresh_for = (MODEL_PROBE_EVERY if _model_probe["answered"] is True
-                     else MODEL_PROBE_AFTER_FAILURE)
-        fresh = (now - _model_probe["checked_at"]) < fresh_for
+        fresh = (now - _model_probe["checked_at"]) < MODEL_PROBE_EVERY
         if fresh and _model_probe["answered"] is not None:
-            return {"name": name, **_model_probe}
+            return {"name": _model_probe.get("name") or name,
+                    "age_seconds": int(now - _model_probe["checked_at"]),
+                    **_model_probe}
 
         if not os.environ.get("LLM_API_KEY"):
             _model_probe.update({"checked_at": now, "answered": None,
-                                 "status": None,
+                                 "status": None, "name": name,
                                  "detail": "no LLM_API_KEY configured"})
-            return {"name": name, **_model_probe}
+            return {"name": name, "age_seconds": 0, **_model_probe}
 
     out = {}
     thread = threading.Thread(target=lambda: out.update(_call_model()), daemon=True)
     thread.start()
     thread.join(MODEL_PROBE_TIMEOUT + 0.5)
     if "answered" not in out:
-        out = {"answered": False, "status": None,
+        out = {"answered": False, "status": None, "name": name,
                "detail": f"no answer within {MODEL_PROBE_TIMEOUT:.0f}s"}
 
     with _model_probe_lock:
         _model_probe.update({"checked_at": now, **out})
-        return {"name": name, **_model_probe}
+        return {"name": _model_probe.get("name") or name, "age_seconds": 0,
+                **_model_probe}
 
 
 @app.get("/health")

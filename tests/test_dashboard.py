@@ -180,7 +180,11 @@ def test_the_probe_ceiling_is_five_seconds():
     assert main.MODEL_PROBE_TIMEOUT == 5.0
 
 
-def test_a_failure_is_rechecked_after_a_minute_not_ten(monkeypatch):
+def test_any_answer_is_rechecked_after_a_minute_not_ten(monkeypatch):
+    """Ten minutes was wrong in the direction that hurts: on 24 December this row
+    showed "answered" from 11:35 until five in the evening while every customer
+    message was being read as unreadable. A good answer is trusted for a minute
+    now, the same as a bad one."""
     from app import main
 
     calls = []
@@ -199,17 +203,30 @@ def test_a_failure_is_rechecked_after_a_minute_not_ten(monkeypatch):
     assert len(calls) == 1
     assert status["answered"] is True
 
-    # A success ninety seconds old is not.
+    # So is a success ninety seconds old: that is the case that hid the outage.
     main._model_probe.update({"checked_at": now - 90, "answered": True,
                               "status": 200, "detail": "answered"})
     main.model_status()
-    assert len(calls) == 1
+    assert len(calls) == 2
 
-    # A failure thirty seconds old is still fresh enough to leave alone.
+    # Anything thirty seconds old is still fresh enough to leave alone.
     main._model_probe.update({"checked_at": now - 30, "answered": False,
                               "status": 503, "detail": "HTTP 503"})
     main.model_status()
-    assert len(calls) == 1
+    assert len(calls) == 2
+
+
+def test_the_row_says_how_old_the_check_is(client, monkeypatch):
+    """An old verdict is not a current one, and the row has to show that: the
+    outage was hidden by a row reading "answered" with a five-hour-old stamp."""
+    api, st = client
+    from app import main
+
+    monkeypatch.setattr(main, "model_status", lambda: {
+        "name": "gemini-3.5-flash-lite", "answered": True, "status": 200,
+        "detail": "answered", "checked_at": 1766558400.0, "age_seconds": 412})
+    body = api.get("/dashboard").text
+    assert "412s ago" in body
 
 
 def test_a_probe_that_hangs_is_abandoned(monkeypatch):

@@ -77,7 +77,13 @@ def test_a_refused_connection_is_unknown_not_an_exception():
     provider = DeadProvider()
     result = extract.classify("kal shaam bhej do", TODAY, "hinglish",
                               client=provider)
-    assert result == {"intent": "unknown", "slots": {}}
+    assert result["intent"] == "unknown"
+    assert result["slots"] == {}
+    # The turn has to be able to say why it is unknown, and a refused connection
+    # is not a customer nobody could understand.
+    assert result["model_error"]["detail"] == "ConnectError"
+    assert result["model_error"]["tried"] == ["gpt-4o-mini"]
+    # A refused connection is not a rate limit: waiting would not help.
     assert provider.calls == 1
 
 

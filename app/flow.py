@@ -208,13 +208,21 @@ def handle(conv, text, at, store, tms, today):
         return conv, []
 
     before = conv["state"]
-    trace = {"intent": None, "slots": {}, "guard": None, "note": ""}
+    trace = {"intent": None, "slots": {}, "guard": None, "note": "",
+             "model": None, "model_error": None}
     conv, messages = _handle(conv, text, at, store, tms, today, trace)
 
     conv["turns"] = conv.get("turns", []) + [{
         "at": at, "customer": text, "replies": messages,
         "intent": trace["intent"], "slots": trace["slots"],
         "guard": trace["guard"], "note": trace["note"],
+        # Which model read this, and whether anything answered at all: an
+        # `unknown` from a broken model looks exactly like an `unknown` from a
+        # customer nobody could parse, and only one of those is the customer's
+        # fault.
+        "model": trace.get("model"),
+        "model_fallback": trace.get("model_fallback"),
+        "model_error": trace.get("model_error"),
         "from": before, "to": conv["state"],
     }]
     store.save(conv, at)
@@ -315,19 +323,33 @@ def _handle(conv, text, at, store, tms, today, trace):
 
     try:
         result = extract.classify(text, today, conv["language"])
-    except Exception:  # the model is not allowed to crash a turn
+    except Exception as error:  # the model is not allowed to crash a turn
         # extract.classify already turns every failure it knows about into
         # `unknown`. This is the case it does not know about: a raise. A turn that
         # crashes answers nobody, and the customer is left with silence.
-        result = {"intent": "unknown", "slots": {}}
+        result = {"intent": "unknown", "slots": {},
+                  "model_error": {"status": None, "detail": type(error).__name__,
+                                  "tried": []}}
     if not isinstance(result, dict) or "intent" not in result:
-        result = {"intent": "unknown", "slots": {}}
+        result = {"intent": "unknown", "slots": {},
+                  "model_error": {"status": None, "detail": "the reader returned "
+                                  "nothing usable", "tried": []}}
+    trace["model"] = result.get("model")
+    trace["model_fallback"] = bool(result.get("model_fallback"))
+    trace["model_error"] = result.get("model_error")
     slots = result.get("slots")
     fresh = parse_date(dict(slots) if isinstance(slots, dict) else {})
     conv["slots"] = {**conv["slots"], **fresh}
 
     intent = result["intent"]
     trace["intent"] = intent
+    if intent == "unknown" and trace.get("model_error"):
+        # Say it on the turn. "intent unknown" with no reason reads as a customer
+        # who could not be understood, and this is the machine being broken.
+        error = trace["model_error"]
+        trace["note"] = ("the model did not answer"
+                         + (f' (HTTP {error["status"]})' if error.get("status") else
+                            f' ({error.get("detail")})' if error.get("detail") else ""))
     trace["slots"] = fresh
     if intent == state.REATTEMPT and not is_reattempt_request(fresh, conv.get("asked", "")):
         # The date that came with this message goes with it: it was part of a

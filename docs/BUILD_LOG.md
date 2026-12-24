@@ -112,7 +112,7 @@ it.
 | Slot text was interpolated unchecked | A landmark extracted as a list passed a truthiness check and was read back to the customer | Type-checked |
 | A malformed timeout raised | `float()` sat outside the `try`, so the request died instead of degrading to `unknown` | Inside |
 
-**Effect: 73.0% to 89.0%, with no model involved.** 54 conversations recovered,
+**Effect: 73.0% to 89.0%, with no model involved.** 48 conversations recovered,
 none of them by adding intelligence. The model was never the bottleneck for
 those; a tokeniser was.
 
@@ -137,7 +137,8 @@ The script is `scripts/smoke.py` and can be repeated on any sandbox key.
 
 ## Where it stands
 
-- 54 tests, no network, no API key, under a second.
+- Tests with no network and no API key, under a few seconds; the suite is 298 at
+  the end of day five.
 - Keyword baseline 89.0% with no model. What is left is 12 prepaid cases, 9
   refusals and 12 off-topic turns, which is the model's actual job.
 - The idempotency claim is verified against the live sandbox: two identical
@@ -191,3 +192,70 @@ and the shipment went to `REATTEMPT_SCHEDULED` with `next_attempt 2026-12-25
 evening`; the audit page showed the idempotency key and the response. A second
 customer asked for 20% off and the money guard refused it, with nothing written
 to the shipment at all.
+
+## The outage on the live link, and the four fixes it earned
+
+**What happened.** Late on the 24th the deployed service was reading every
+customer message as unreadable and handing the conversation to a person, while
+still answering 200 to everything. Found by talking to it: a customer said "kal
+shaam bhej do", the clearest re-attempt request there is, and got "Maaf kijiye,
+samajh nahi aaya"; the next message handed the conversation to the desk. The same
+model, with the same key, answered a bare completion from a laptop in 0.59
+seconds at the same moment, so the provider was up and the fault was on the
+service's own path.
+
+**Why it was invisible.** `extract.classify` turns any failure into `unknown`,
+and `unknown` is also the honest answer for a message nobody can parse. So an
+outage looks exactly like a busy day of hard messages. The one row built to tell
+them apart, the dashboard's model check, said "answered" throughout: it sends a
+one-token "ping", and a ping does not carry the payload a real classification
+carries, so it can succeed while every message fails. The row was also printed in
+UTC beside IST thinking, which made a two-minute-old answer look five hours old;
+that part was my misreading, not the row's fault. Both are fixed: the probe now
+sends the same shape of request `classify` sends, and the row shows the age of
+the check.
+
+**Four fixes, each in its own layer.**
+
+*Retry, because "not now" is not an answer.* A 429 or a 503 gets two short waits
+(0.5s, then 1.5s) and a second and third try. A transport error does not: a
+refused connection will still be refused, and waiting only delays the handover.
+
+*Fall over, because one model is one point of failure.* After three failures the
+next model in the same family is tried before the message becomes `unknown`:
+`gemini-3.5-flash`, then `gemini-3.1-flash-lite`, configurable through
+`LLM_FALLBACK_MODELS`. It returns the same JSON contract and every guard still
+runs, because the model never chooses a transition; the worst a different model
+can do is pick a different intent, and `policy` still refuses to act on a wrong
+one. The turn records which model answered, so a fallback is never silent.
+
+*Say it on the turn.* When nothing answers, the turn carries `model_error` with
+the status code and the models tried, the note reads "the model did not answer
+(HTTP 429)", and the audit page shows it in red. The page for the live
+conversation had read `intent unknown` with no reason, which is the difference
+between an outage and a customer who could not be understood.
+
+*Make the row mean something.* The probe now sends the request shape `classify`
+sends (JSON mode, temperature 0) rather than a bare one-token ping, re-runs when
+the dashboard is opened, is trusted for a minute rather than ten, walks the same
+model chain `classify` walks, and the row shows how old the answer is ("answered
+· just now"). A ping that passes while every real request fails is how this
+stayed hidden for an afternoon.
+
+**How each was checked.** Eight new tests, and every one was verified by
+removing the protection and watching it fail: the retry statuses, the fallback
+loop, the turn's note, the red block on the page, and the one-minute probe cache
+each fail their tests when taken away. The full suite is 298 passed, 12 skipped;
+`eval/run.py --extractor rules` is unchanged at 267/300, which is what it should
+be, because none of this touches the reader's accuracy, only what happens when
+the reader is not there.
+
+**What the live service said, exactly.** The host's key and model are not dead:
+the dashboard's own probe answered at 11:41:17 UTC, five seconds before the page
+was fetched. So the key works and a one-token request works, and the failure is
+specific to the classification request. The status code behind it was thrown
+away, which is the defect the turn-level record fixes: the first live message
+after this deploys will name it. Until then the two candidates are a per-minute
+token limit on the host's key (a ping is a handful of tokens, a classification is
+hundreds) and something about the JSON-mode payload from that host. The retry and
+the fallback ride out the first; the second would show as a 4xx on the turn.

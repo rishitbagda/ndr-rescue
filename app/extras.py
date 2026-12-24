@@ -545,8 +545,22 @@ def render_conversation(conv, desk=False):
                 read.append(f'slots {esc(slots_text(turn["slots"], desk))}')
             if turn.get("guard"):
                 read.append(f'<span class="bad">guard: {esc(turn["guard"])}</span>')
-            if turn.get("note"):
+            # A model failure is said once, in red, by the block below: the note
+            # says the same thing and two copies of it is noise.
+            if turn.get("note") and not turn.get("model_error"):
                 read.append(f'<span class="outcome">{esc(turn["note"])}</span>')
+            if turn.get("model_error"):
+                # `unknown` from a broken model and `unknown` from a customer
+                # nobody could parse look the same in the intent column, and only
+                # one of them is a reason to change the reader.
+                error = turn["model_error"] or {}
+                status = error.get("status")
+                read.append('<span class="bad">the model did not answer'
+                            + (f" (HTTP {esc(status)})" if status else "")
+                            + "</span>")
+            elif turn.get("model_fallback") and turn.get("model"):
+                read.append(f'answered by the fallback model '
+                            f'<b>{esc(turn["model"])}</b>')
             replies = "<br>".join(customer_text(reply, desk)
                                   for reply in turn.get("replies") or []) or "-"
             body.append(
@@ -947,8 +961,16 @@ def model_table(status):
     else:
         verdict = '<span class="outcome">not configured</span>'
     checked = status.get("checked_at")
-    when = ("never" if not checked else
-            dt.datetime.fromtimestamp(checked).isoformat(timespec="seconds"))
+    age = status.get("age_seconds")
+    # How old the answer is, not just when it was taken: the row said "answered"
+    # all afternoon while every customer message was failing, and an undated
+    # verdict gives a reader nothing to distrust.
+    if isinstance(age, int):
+        when = "just now" if age < 2 else f"{age}s ago"
+    elif not checked:
+        when = "never"
+    else:
+        when = dt.datetime.fromtimestamp(checked).isoformat(timespec="seconds")
     return (
         "<h2>The model</h2>\n"
         '<div class="scroll">\n<table>\n<tbody>\n'
@@ -958,9 +980,11 @@ def model_table(status):
         f'<td class="decision">{verdict} &middot; {esc(when)}'
         f' &middot; {esc(status.get("detail"))}</td></tr>\n'
         "</tbody>\n</table>\n</div>\n"
-        '<p class="sub">One tiny completion, cached for ten minutes, abandoned '
-        "after two seconds. If this says it did not answer, every customer "
-        "message is being read as unreadable and handed to a person.</p>\n")
+        '<p class="sub">One small JSON-mode request, the shape a customer '
+        "message uses, on the configured model and then on its fallbacks. "
+        "Re-checked when this page loads, cached for a minute, abandoned after a "
+        "few seconds. If this says it did not answer, every customer message is "
+        "being read as unreadable and handed to a person.</p>\n")
 
 
 def render_dashboard(rows, model=None, demo_count=0):

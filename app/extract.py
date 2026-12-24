@@ -11,6 +11,7 @@ for, the answer is `unknown`, and `unknown` goes to a human.
 import json
 import os
 import re
+import time
 
 import httpx
 
@@ -124,14 +125,42 @@ def _parse(raw):
     return out
 
 
-def classify(text, today, language="en", client=None, model=None):
-    """One message -> {intent, slots, language?, script?}.
+# A provider hiccup is not an answer about the customer's message. A 429 or a
+# 503 says "not now", and turning that into `unknown` costs the customer a
+# person, so it is worth two short waits before giving up on a model.
+RETRY_STATUSES = (429, 503)
+ATTEMPTS_PER_MODEL = 3
+RETRY_WAITS = (0.5, 1.5)
 
-    Never raises. A failure is `unknown`, which routes to a human.
+# One model is a single point of failure, and this one fails by handing every
+# customer to a human while the service still answers 200. A second model in the
+# same family costs one call only when the first has already failed.
+DEFAULT_FALLBACKS = "gemini-3.5-flash,gemini-3.1-flash-lite"
+
+
+def model_chain(model=None):
+    """The models to try, in order: the configured one, then the fallbacks.
+
+    Fallbacks only make sense inside one provider's family: a model name from
+    another vendor 404s on every call and adds latency to every failure, so the
+    built-in fallbacks are only used when the primary looks like a Gemini model,
+    unless LLM_FALLBACK_MODELS names them explicitly.
     """
-    system, body = build_prompt(text, today)
-    payload = {
-        "model": model or os.environ.get("LLM_MODEL", "gpt-4o-mini"),
+    primary = model or os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    raw = os.environ.get("LLM_FALLBACK_MODELS")
+    if raw is None:
+        raw = DEFAULT_FALLBACKS if primary.startswith("gemini-") else ""
+    chain = [primary]
+    for name in raw.split(","):
+        name = name.strip()
+        if name and name not in chain:
+            chain.append(name)
+    return chain
+
+
+def _payload(name, system, body, language):
+    return {
+        "model": name,
         "temperature": 0,
         "response_format": {"type": "json_object"},
         "messages": [
@@ -139,6 +168,37 @@ def classify(text, today, language="en", client=None, model=None):
             {"role": "user", "content": f"language hint: {language}\nmessage: {body}"},
         ],
     }
+
+
+def _post(client, payload):
+    """One call, with the older-provider fallback for a rejected response_format."""
+    response = client.post("/chat/completions", json=payload)
+    if response.status_code == 400 and "response_format" in payload:
+        # Not every OpenAI-compatible provider accepts response_format.
+        # Asking for JSON in the prompt is weaker, but a classification that
+        # fails is worth nothing, and _parse still rejects anything malformed.
+        retry = {k: v for k, v in payload.items() if k != "response_format"}
+        retry["messages"] = payload["messages"] + [
+            {"role": "user", "content": "Reply with the JSON object only."}
+        ]
+        response = client.post("/chat/completions", json=retry)
+    return response
+
+
+def classify(text, today, language="en", client=None, model=None):
+    """One message -> {intent, slots, language?, script?}.
+
+    Never raises. A failure is `unknown`, which routes to a human, and the
+    failure itself is reported in `model_error` so the turn can say why rather
+    than looking like a customer nobody could understand.
+
+    `model` is the model that answered, so a turn read by the fallback is not
+    mistaken for one read by the configured model.
+    """
+    system, body = build_prompt(text, today)
+    chain = model_chain(model)
+    tried = []
+    last = {"status": None, "detail": "no attempt"}
 
     own = client is None
     try:
@@ -148,22 +208,41 @@ def classify(text, today, language="en", client=None, model=None):
                 headers={"Authorization": f"Bearer {os.environ.get('LLM_API_KEY', '')}"},
                 timeout=float(os.environ.get("LLM_TIMEOUT_SECONDS", "12")),
             )
-        response = client.post("/chat/completions", json=payload)
-        if response.status_code == 400 and "response_format" in payload:
-            # Not every OpenAI-compatible provider accepts response_format.
-            # Asking for JSON in the prompt is weaker, but a classification that
-            # fails is worth nothing, and _parse still rejects anything malformed.
-            retry = {k: v for k, v in payload.items() if k != "response_format"}
-            retry["messages"] = payload["messages"] + [
-                {"role": "user", "content": "Reply with the JSON object only."}
-            ]
-            response = client.post("/chat/completions", json=retry)
-        response.raise_for_status()
-        raw = response.json()["choices"][0]["message"]["content"]
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-        return {"intent": "unknown", "slots": {}}
+        for name in chain:
+            payload = _payload(name, system, body, language)
+            for attempt in range(ATTEMPTS_PER_MODEL):
+                try:
+                    response = _post(client, payload)
+                except httpx.HTTPError as error:
+                    # A transport failure is not a rate limit: waiting will not
+                    # help, so this model is done and the next one is tried.
+                    last = {"status": None, "detail": type(error).__name__}
+                    break
+                if response.status_code in RETRY_STATUSES and attempt < ATTEMPTS_PER_MODEL - 1:
+                    last = {"status": response.status_code,
+                            "detail": f"HTTP {response.status_code}"}
+                    time.sleep(RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)])
+                    continue
+                if response.status_code != 200:
+                    last = {"status": response.status_code,
+                            "detail": f"HTTP {response.status_code}"}
+                    break
+                try:
+                    raw = response.json()["choices"][0]["message"]["content"]
+                except (KeyError, IndexError, TypeError, ValueError):
+                    last = {"status": response.status_code, "detail": "no JSON in the reply"}
+                    break
+                out = _parse(raw)
+                out["model"] = name
+                if name != chain[0]:
+                    out["model_fallback"] = True
+                return out
+            tried.append(name)
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
+        last = {"status": None, "detail": type(error).__name__}
     finally:
-        if own:
+        if own and client is not None:
             client.close()
 
-    return _parse(raw)
+    return {"intent": "unknown", "slots": {},
+            "model_error": {**last, "tried": tried}}
