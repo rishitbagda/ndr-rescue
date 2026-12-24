@@ -30,6 +30,7 @@ model output can book a Sunday, accept a truncated pincode or promise a refund.
 
 ## Reading order
 
+`docs/CLIENT_NOTE.md` first: one page, written for the client, no code. Then
 `state.py`, then `policy.py`. Those two are the whole design and they take about
 five minutes. Everything else is plumbing around them.
 
@@ -38,16 +39,23 @@ five minutes. Everything else is plumbing around them.
     pip install -r requirements.txt
     pytest -q
 
-No network, no database, no API key needed. 54 tests, under a second.
+No network, no database, no API key needed. The whole suite runs in
+under a second; the Postgres tests skip themselves unless `DATABASE_URL`
+is set.
 
 ## Scoring it
 
     python eval/run.py --extractor rules    # no model, keyword baseline
     python eval/run.py --extractor live     # the real model
+    python eval/run.py --extractor rules --data path/to/held_out.jsonl
 
-Replays all 300 labelled conversations through the real state machine, guards,
+Replays the 300 labelled conversations through the real state machine, guards,
 validation and write path against a recording TMS, then prints exact-outcome
 accuracy, a confusion table, and every failure with the turns that caused it.
+
+`--data` scores a different file with the same machinery, for a held-out set,
+and prints which file it read. Without it the pilot pack is scored. The
+classifier and the labels are the same either way.
 
 The keyword baseline scores 89.0% (267/300) with no model at all. What is left
 is 12 prepaid cases, 9 refusals, and 12 off-topic turns, which is the part the
@@ -111,11 +119,14 @@ requirement.
 
 ## Known limits
 
-**Storage is a file, and the free tier has no disk.** On Render's free plan the
-container filesystem is ephemeral, so a redeploy or a restart loses the
-conversation table. In practice that means an in-flight conversation would
-answer 404 after a restart. Fixing it is one file: `store.py` is the only thing
-that talks to SQLite, and swapping it for Postgres changes nothing above it.
+**Storage is Postgres on the host, a file without it.** `DATABASE_URL` selects
+`app/pg.py`; unset, the store is the SQLite file `store.py` writes. Both return
+the same row shapes, so nothing above them knows which one is in use. Without
+`DATABASE_URL` on Render's free plan the filesystem is ephemeral and a redeploy
+loses the conversation table, so an in-flight conversation would answer 404
+after a restart. The Postgres paths are covered by `tests/test_pg.py`, which
+skips itself unless `DATABASE_URL` is set, so run it once before a deploy is
+trusted.
 
 **One process.** The conversation lock is in memory, so two instances behind a
 load balancer would not exclude each other. The idempotency key still protects
