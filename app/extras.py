@@ -94,8 +94,9 @@ def nav(here):
     """One line of links, so a page is never a dead end."""
     items = (("Conversations", "/conversations"), ("Dashboard", "/dashboard"),
              ("Eval", "/eval"), ("Writes", "/writes"), ("Queue", "/queue"),
-             ("Guards", "/guards"),
-             ("Templates", "/templates"), ("Export CSV", "/export.csv"))
+             ("Insights", "/insights"), ("Suppressions", "/suppressions"),
+             ("Guards", "/guards"), ("Templates", "/templates"),
+             ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
     return '<p class="nav">' + " &middot; ".join(links) + "</p>\n"
@@ -889,6 +890,124 @@ def render_insights(data):
 def insights():
     """The pilot pack's events, by reason code, brand and city."""
     return render_insights(load_insights())
+
+
+# --- the opt-out list -----------------------------------------------------
+# The compliance page. A suppression is a promise not to message someone again,
+# so the page shows the exact phrase that caused each one, and shows the rule
+# running on the phrase that only looks like an opt-out.
+
+STOP_EXAMPLES = ("STOP", "stop wasting my time",
+                 "stop wasting my time and just deliver it")
+
+
+def suppression_rows(rows):
+    """Every conversation that ended in an opt-out, or was suppressed before a
+    message went out, with the phrase that caused it."""
+    found = []
+    for row in rows:
+        outcome = row.get("outcome") or ""
+        suppressed = row.get("state") == state.SUPPRESSED
+        if outcome != state.OPT_OUT and not suppressed:
+            continue
+        conv = payload_of(row)
+        phrase, when, note = "", "", ""
+        for turn in conv.get("turns") or []:
+            if turn.get("guard") == "stop":
+                phrase = turn.get("customer") or ""
+                when = turn.get("at") or ""
+                break
+        if not phrase:
+            for turn in conv.get("turns") or []:
+                if turn.get("note"):
+                    note = turn["note"]
+                    when = when or turn.get("at") or ""
+                    break
+        found.append({
+            "id": row.get("conversation_id"),
+            "awb": row.get("awb"),
+            "how": "opted out" if outcome == state.OPT_OUT else "stayed quiet",
+            "phrase": phrase,
+            "note": note,
+            "when": when or row.get("updated_at"),
+            "phone": conv.get("phone"),
+        })
+    found.sort(key=lambda item: as_sortable(item["when"]), reverse=True)
+    return found
+
+
+def render_suppressions(found, listed, desk=False):
+    body = [
+        "<h1>Suppressions</h1>\n",
+        f'<p class="sub">{len(found)} conversations ended in an opt-out or were '
+        f"kept quiet, and {len(listed)} numbers are on the suppression list. "
+        "A suppression is a promise not to message someone again, so each row "
+        "carries the exact phrase that caused it.</p>\n",
+    ]
+
+    body.append("<h2>The rule, run now</h2>\n"
+                '<div class="scroll">\n<table>\n<thead><tr><th>Message</th>'
+                "<th>policy.is_stop</th><th>What that means</th></tr></thead>"
+                "\n<tbody>\n")
+    for text in STOP_EXAMPLES:
+        stop = policy.is_stop(text)
+        meaning = ("suppresses: no further message, ever" if stop
+                   else "not an opt-out: the conversation carries on")
+        mark = ('<span class="ok">True</span>' if stop
+                else '<span class="note">False</span>')
+        body.append(f'<tr><td>{esc(text)}</td><td class="decision">{mark}</td>'
+                    f"<td>{esc(meaning)}</td></tr>\n")
+    body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append("<h2>Conversations</h2>\n")
+    if not found:
+        body.append('<p class="empty">No conversation in this store has ended in '
+                    "an opt-out or been suppressed yet. Nothing is shown rather "
+                    "than a made-up row.</p>\n")
+    else:
+        body.append('<div class="scroll">\n<table>\n<thead><tr><th>When</th>'
+                    "<th>Conversation</th><th>How it ended</th>"
+                    "<th>The phrase</th><th>Number</th></tr></thead>\n<tbody>\n")
+        for item in found:
+            phrase = (customer_text(item["phrase"], desk) if item["phrase"]
+                      else f'<span class="outcome">{esc(item["note"] or "-")}</span>')
+            body.append(
+                f'<tr><td class="time">{esc(item["when"])}</td>'
+                f'<td class="id">{conversation_link(item["id"], desk)}</td>'
+                f'<td>{esc(item["how"])}</td>'
+                f'<td class="msg">{phrase}</td>'
+                f'<td class="id">{shown(item["phone"] or "-", desk)}</td></tr>\n')
+        body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append("<h2>The suppression list</h2>\n")
+    if not listed:
+        body.append('<p class="empty">The list is empty: no number has been '
+                    "suppressed.</p>\n")
+    else:
+        body.append('<div class="scroll">\n<table>\n<thead><tr><th>Number</th>'
+                    "<th>Reason</th><th>Since</th></tr></thead>\n<tbody>\n")
+        for row in listed:
+            body.append(f'<tr><td class="id">{shown(row.get("phone"), desk)}</td>'
+                        f'<td>{esc(row.get("reason"))}</td>'
+                        f'<td class="time">{esc(row.get("created_at"))}</td>'
+                        "</tr>\n")
+        body.append("</tbody>\n</table>\n</div>\n")
+
+    body.append('<p class="sub">Nothing here writes: the list is read, and the '
+                "eligibility check is what acts on it.</p>\n")
+    return page("NDR rescue: suppressions", "/suppressions", "".join(body))
+
+
+@router.get("/suppressions", response_class=HTMLResponse)
+def suppressions(key: str = "", desk: str = Cookie(default="")):
+    """Who asked us to stop, on what words, and when."""
+    unlocked = desk_unlocked(key=key, cookie=desk)
+    response = HTMLResponse(render_suppressions(
+        suppression_rows(store().recent(500)), store().suppressions(200),
+        desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
 
 
 # --- the guards -----------------------------------------------------------

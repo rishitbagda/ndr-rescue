@@ -78,6 +78,7 @@ them able to write to the delivery system:
     GET /writes          every attempted write, its key, and the answer
     GET /queue           the conversations that need a person, oldest first
     GET /insights        the pilot pack's events by reason code, brand and city
+    GET /suppressions    who asked us to stop, on what words, and when
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns

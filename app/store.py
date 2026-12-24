@@ -167,6 +167,15 @@ class Store:
         )
         self.conn.commit()
 
+    def suppressions(self, limit=200):
+        """The opt-out list itself, newest first. This is the list the
+        eligibility check reads before any message goes out."""
+        rows = self.conn.execute(
+            "SELECT phone, reason, created_at FROM suppressed "
+            "ORDER BY created_at DESC, phone LIMIT ?", (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def is_suppressed(self, phone):
         return self.conn.execute(
             "SELECT 1 FROM suppressed WHERE phone=?", (phone,)

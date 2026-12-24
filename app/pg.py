@@ -186,6 +186,15 @@ class PgStore:
             (phone, reason, at),
         )
 
+    def suppressions(self, limit=200):
+        """The opt-out list itself, newest first. This is the list the
+        eligibility check reads before any message goes out."""
+        rows = self._run(
+            "SELECT phone, reason, created_at FROM suppressed "
+            "ORDER BY created_at DESC, phone LIMIT %s", (limit,), fetch="all",
+        )
+        return [dict(zip(("phone", "reason", "created_at"), row)) for row in rows]
+
     def is_suppressed(self, phone):
         return self._run(
             "SELECT 1 FROM suppressed WHERE phone=%s", (phone,), fetch="one"
