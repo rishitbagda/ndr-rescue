@@ -64,3 +64,47 @@ def test_recent_lists_the_newest_first(st):
     st.save(new, "2026-12-23T10:00:00+05:30")
     ids = [row["conversation_id"] for row in st.recent()]
     assert ids.index("PGRECENT-NEW") < ids.index("PGRECENT-OLD")
+
+
+def test_recent_writes_carries_the_conversation_it_belongs_to(st):
+    """The ledger page reads this, so the row has to know which thread it came
+    from: the write table itself only stores the awb."""
+    from app import state
+    conv = state.new("PGWRITES1", "AWB-PGWRITES", "NDR-PGWRITES",
+                     "ADDRESS_ISSUE", "en")
+    st.save(conv, AT)
+    key, _ = st.reserve("AWB-PGWRITES", "reattempt",
+                        {"date": "2026-12-24", "slot": "evening"}, AT)
+    st.finish(key, "done", {"ok": True}, AT)
+
+    rows = {row["key"]: row for row in st.recent_writes(500)}
+    assert key in rows
+    assert rows[key]["status"] == "done"
+    assert rows[key]["action"] == "reattempt"
+    assert rows[key]["conversation_id"] == "PGWRITES1"
+
+
+def test_recent_writes_puts_the_newest_first(st):
+    older, _ = st.reserve("AWB-PGORDER", "rto", {"reason": "refused"},
+                          "2026-12-23T09:00:00+05:30")
+    newer, _ = st.reserve("AWB-PGORDER", "opt_out", {},
+                          "2026-12-23T10:00:00+05:30")
+
+    order = [row["key"] for row in st.recent_writes(500)]
+    assert order.index(newer) < order.index(older)
+
+
+def test_suppressions_lists_the_opt_out_list_newest_first(st):
+    """The eligibility check reads is_suppressed(); the page reads this. Both
+    have to see the same list."""
+    st.suppress("9000000010", "asked to stop", "2026-12-23T09:00:00+05:30")
+    st.suppress("9000000011", "stop wasting my time",
+                "2026-12-23T10:00:00+05:30")
+
+    rows = st.suppressions(500)
+    by_phone = {row["phone"]: row for row in rows}
+    assert by_phone["9000000011"]["reason"] == "stop wasting my time"
+    assert by_phone["9000000010"]["reason"] == "asked to stop"
+    order = [row["phone"] for row in rows]
+    assert order.index("9000000011") < order.index("9000000010")
+    assert st.is_suppressed("9000000011")
