@@ -48,6 +48,12 @@ YES = ("yes", "yep", "yeah", "correct", "right", "ok", "okay", "sure",
        "haan", "ha", "sahi", "theek", "thik", "bilkul", "haanji",
        "ஆம்", "சரி", "ஆமாம்", "हाँ", "हां", "ठीक", "सही")
 
+# Agreement that carries no yes-word at all. "Sounds good to me" is a customer
+# agreeing to the read-back, and the old matcher left them waiting for an answer
+# they had already given. Phrases, not single words: "good" alone is not a yes.
+YES_PHRASES = ("sounds good", "sound good", "works for me", "that works",
+               "go ahead", "please do")
+
 NO = ("no", "nope", "nahi", "nahin", "galat", "wrong", "not",
       "இல்லை", "தவறு", "नहीं", "गलत")
 
@@ -62,7 +68,9 @@ def is_yes(text):
     words = policy.tokens(text)
     if any(w in NO for w in words):
         return False
-    return any(w in YES for w in words)
+    if any(w in YES for w in words):
+        return True
+    return any(policy.has_phrase(words, phrase) for phrase in YES_PHRASES)
 
 
 def is_no(text):

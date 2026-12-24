@@ -62,6 +62,10 @@ _MONEY = (
     "free me", "paisa wapas", "paise wapas", "refund karo",
     "kam karo", "price kam", "rate kam", "chhoot", "chhut",
     "extra charge", "cancel karke paisa", "money back",
+    # Cashback is a refund by another name, and the held-out set asked for it in
+    # one word. Anything that puts money back in the customer's hand is the same
+    # rule: we do not promise it.
+    "cashback", "cash back", "कैशबैक", "கேஷ்பேக்",
     "छूट", "தள்ளுபடி", "waive", "waiver", "रिफंड", "पैसे वापस",
     "पैसा वापस", "पணம் திரும்ப",
 )
@@ -129,13 +133,27 @@ def is_abuse(text):
     return any(has_phrase(words, w) for w in _ABUSE)
 
 
+# "15% off" is a discount ask with no word from _MONEY in it, and tokens()
+# throws the percent sign away, so the phrase list cannot catch it. One regex
+# does, and it stays narrow: a number and a percentage, then "off".
+_PERCENT_OFF = re.compile(
+    r"(?:\d+\s*(?:%|percent|per\s*cent|pct)|%|percent|per\s*cent)"
+    r"\s*(?:off|kam|chhut|chhoot|less|discount)",
+    re.IGNORECASE,
+)
+
+
 def is_money_ask(text):
     """A discount, refund, waiver or free delivery. We never promise money.
 
-    Whole words again: 'chhutti' (a holiday) is not 'chhut' (a discount).
+    Whole words again: 'chhutti' (a holiday) is not 'chhut' (a discount). The
+    percentage form is checked separately, because the percent sign is not a
+    word and "20% off" carries no word this list can match.
     """
     words = tokens(text)
-    return any(has_phrase(words, w) for w in _MONEY)
+    if any(has_phrase(words, w) for w in _MONEY):
+        return True
+    return bool(_PERCENT_OFF.search(text))
 
 
 # --- pincode --------------------------------------------------------------
