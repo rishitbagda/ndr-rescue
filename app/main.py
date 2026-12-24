@@ -160,14 +160,6 @@ def health():
 # --- the page a human opens -----------------------------------------------
 
 
-def conversation_link(conversation_id, desk=False):
-    """The id, linked to its audit page. The id is quoted, because it becomes a
-    path segment."""
-    from urllib.parse import quote
-    label = extras.shown(conversation_id, desk)
-    return f'<a href="/conversations/{quote(str(conversation_id), safe="")}">{label}</a>'
-
-
 def last_message(conv, desk=False):
     """The last thing either side said.
 
@@ -209,7 +201,7 @@ def render_conversations(rows, desk=False):
             outcome = row.get("outcome")
             out.append(
                 "<tr>"
-                f'<td class="id">{conversation_link(row.get("conversation_id"), desk)}</td>'
+                f'<td class="id">{extras.conversation_link(row.get("conversation_id"), desk)}</td>'
                 f'<td class="id">{extras.shown(row.get("awb"), desk)}</td>'
                 f'<td>{extras.shown(conv.get("brand") or "-", desk)}</td>'
                 f'<td>{extras.shown(row.get("state"), desk)}'

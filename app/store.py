@@ -136,6 +136,24 @@ class Store:
             "SELECT * FROM writes WHERE key=?", (key,)
         ).fetchone()
 
+    def recent_writes(self, limit=200):
+        """Every attempted write, newest first, with the conversation it belongs
+        to.
+
+        Read from the writes table itself rather than from anything derived: this
+        is the same record the write path reads, which is the whole point of a
+        page that has to show the duplicate-safety guarantee.
+        """
+        rows = self.conn.execute(
+            "SELECT w.key, w.awb, w.action, w.status, w.attempts, w.payload, "
+            "w.response, w.created_at, w.updated_at, "
+            "(SELECT c.conversation_id FROM conversations c WHERE c.awb = w.awb "
+            " ORDER BY c.updated_at DESC LIMIT 1) AS conversation_id "
+            "FROM writes w ORDER BY w.created_at DESC, w.key LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def writes_for(self, awb):
         return self.conn.execute(
             "SELECT * FROM writes WHERE awb=? ORDER BY created_at", (awb,)

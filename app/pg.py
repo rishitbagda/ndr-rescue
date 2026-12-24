@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS suppressed (
 WRITE_COLUMNS = ("key", "awb", "action", "payload", "status", "attempts", "response")
 CONVERSATION_COLUMNS = ("conversation_id", "awb", "state", "outcome", "payload",
                         "updated_at")
+LEDGER_COLUMNS = ("key", "awb", "action", "status", "attempts", "payload",
+                  "response", "created_at", "updated_at", "conversation_id")
 
 
 class PgStore:
@@ -153,6 +155,19 @@ class PgStore:
             (key,), fetch="one",
         )
         return dict(zip(WRITE_COLUMNS, row)) if row else None
+
+    def recent_writes(self, limit=200):
+        """Every attempted write, newest first, with the conversation it belongs
+        to. The same record the write path reads."""
+        rows = self._run(
+            "SELECT w.key, w.awb, w.action, w.status, w.attempts, w.payload, "
+            "w.response, w.created_at, w.updated_at, "
+            "(SELECT c.conversation_id FROM conversations c WHERE c.awb = w.awb "
+            " ORDER BY c.updated_at DESC LIMIT 1) AS conversation_id "
+            "FROM writes w ORDER BY w.created_at DESC, w.key LIMIT %s",
+            (limit,), fetch="all",
+        )
+        return [dict(zip(LEDGER_COLUMNS, row)) for row in rows]
 
     def writes_for(self, awb):
         rows = self._run(

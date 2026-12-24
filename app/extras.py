@@ -93,7 +93,7 @@ def esc(value):
 def nav(here):
     """One line of links, so a page is never a dead end."""
     items = (("Conversations", "/conversations"), ("Dashboard", "/dashboard"),
-             ("Eval", "/eval"), ("Guards", "/guards"),
+             ("Eval", "/eval"), ("Writes", "/writes"), ("Guards", "/guards"),
              ("Templates", "/templates"), ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
@@ -651,6 +651,77 @@ def evaluation(key: str = "", desk: str = Cookie(default="")):
     """
     unlocked = desk_unlocked(key=key, cookie=desk)
     response = HTMLResponse(render_eval(load_report(), desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
+
+
+# --- the write ledger -----------------------------------------------------
+# Every attempted write to the delivery system, read from the writes table
+# itself. The point of the page is the duplicate-safety guarantee: a retry of
+# the same request derives the same key, so it lands on the same row instead of
+# sending a second instruction to the courier.
+
+def conversation_link(conversation_id, desk=False):
+    """A conversation id, linked to its audit page. Quoted, because it becomes
+    a path segment."""
+    label = shown(conversation_id, desk)
+    if not conversation_id:
+        return "-"
+    return (f'<a href="/conversations/{quote(str(conversation_id), safe="")}">'
+            f"{label}</a>")
+
+
+def repeat_note(write):
+    """How many attempts landed on this one key, when it is more than one."""
+    attempts = write.get("attempts") or 0
+    if attempts > 1:
+        return (f'<span class="note">same key used {attempts} times</span>')
+    if attempts == 1:
+        return "1 attempt"
+    return ""
+
+
+def render_writes(writes, desk=False):
+    body = [
+        "<h1>Write ledger</h1>\n",
+        f'<p class="sub">{len(writes)} attempted writes, newest first, read '
+        "straight from the writes table the write path uses. The key is derived "
+        "from the request, so a retry of the same request lands on the same row: "
+        "that is what makes a double booking impossible.</p>\n",
+    ]
+    if not writes:
+        body.append('<p class="empty">No write has been attempted yet.</p>\n')
+        return page("NDR rescue: writes", "/writes", "".join(body))
+
+    body.append('<div class="scroll">\n<table>\n<thead><tr><th>When</th>'
+                "<th>Conversation</th><th>AWB</th><th>Action</th>"
+                "<th>Idempotency key</th><th>Status</th><th>Attempts</th>"
+                "<th>What came back</th></tr></thead>\n<tbody>\n")
+    for write in writes:
+        body.append(
+            f'<tr><td class="time">{esc(write.get("created_at"))}</td>'
+            f'<td class="id">{conversation_link(write.get("conversation_id"), desk)}</td>'
+            f'<td class="id">{shown(write.get("awb"), desk)}</td>'
+            f'<td>{esc(write.get("action"))}</td>'
+            f'<td class="id">{esc(write.get("key"))}</td>'
+            f'<td>{esc(write.get("status"))}</td>'
+            f'<td>{repeat_note(write)}</td>'
+            f'<td class="decision">{shown(str(write.get("response"))[:300], desk)}</td>'
+            "</tr>\n")
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page("NDR rescue: writes", "/writes", "".join(body))
+
+
+@router.get("/writes", response_class=HTMLResponse)
+def writes(key: str = "", desk: str = Cookie(default="")):
+    """The write ledger: every attempt, its key, and what came back.
+
+    Read-only. It reads the writes table and nothing else, so what it shows is
+    the record the write path itself consults before calling the courier.
+    """
+    unlocked = desk_unlocked(key=key, cookie=desk)
+    response = HTMLResponse(render_writes(store().recent_writes(200), desk=unlocked))
     if unlocked:
         set_desk_cookie(response)
     return response
