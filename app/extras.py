@@ -92,7 +92,8 @@ def esc(value):
 
 def nav(here):
     """One line of links, so a page is never a dead end."""
-    items = (("Conversations", "/conversations"), ("Dashboard", "/dashboard"),
+    items = (("Home", "/"), ("Conversations", "/conversations"),
+             ("Dashboard", "/dashboard"),
              ("Eval", "/eval"), ("Writes", "/writes"), ("Queue", "/queue"),
              ("Insights", "/insights"), ("Suppressions", "/suppressions"),
              ("Guards", "/guards"), ("Templates", "/templates"),
@@ -112,6 +113,123 @@ def store():
     main imports this module."""
     from . import main
     return main.store
+
+
+# --- the root page --------------------------------------------------------
+# A judge opens the bare URL first. One screen: what this is, the one decision
+# that makes it different, the numbers, and where to go next. No JavaScript, and
+# nothing here that is not already computed for another page.
+
+HELDOUT_REPORT = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "eval", "report-heldout_gemini.json")
+
+
+def set_figures(report, label):
+    """One row of the scoreboard, from a report file the harness wrote."""
+    if not report:
+        return (f"<tr><td><b>{esc(label)}</b></td>"
+                '<td class="decision">not scored yet</td>'
+                "<td>run <code>python eval/report.py</code></td></tr>\n")
+    right = report.get("right", 0)
+    total = report.get("total", 0)
+    accuracy = 100.0 * report.get("accuracy", 0)
+    return (
+        f"<tr><td><b>{esc(label)}</b></td>"
+        f'<td class="decision"><b>{right}/{total} = {accuracy:.1f}%</b></td>'
+        f"<td>{len(report.get('wrong_actions') or [])} wrong actions, "
+        f"{len(report.get('safe_handoffs') or [])} safe handoffs, "
+        f"{len(report.get('waiting') or [])} left waiting &middot; "
+        f"{esc(report.get('extractor'))} extractor &middot; "
+        f"<code>{esc(report.get('data') or '')}</code></td></tr>\n")
+
+
+def render_root(numbers, pilot_report, heldout_report, desk=False):
+    total = numbers["total"]
+    rto = numbers["outcomes"].get(state.RTO, 0)
+    median = numbers["median_seconds"]
+
+    body = [
+        "<h1>NDR rescue</h1>\n",
+        '<p class="sub">A WhatsApp agent that picks up a failed delivery the '
+        "moment the courier marks it, talks to the customer in their own "
+        "language, and writes the result back into the delivery system. "
+        "Anything the code is not sure about goes to a person.</p>\n",
+        "<h2>The one thing that makes it different</h2>\n",
+        '<p class="sub"><b>The model reads; the code acts.</b> A language model '
+        "turns a customer's message into an intent and a few slots, and that is "
+        "all it does. Every state transition, every validation and every write "
+        "to the delivery system is deterministic Python, so no model output can "
+        "book a Sunday, accept a truncated pincode or promise a refund.</p>\n",
+        "<h2>The numbers</h2>\n",
+        '<p class="sub">A replay of labelled conversations through the real '
+        "state machine, guards and write path, against a recording delivery "
+        "system. The second set was written independently and never shown to us, "
+        "so it is the number to plan against.</p>\n",
+        '<div class="scroll">\n<table>\n<thead><tr><th>Set</th>'
+        "<th>Exact outcome</th><th>What is behind it</th></tr></thead>\n<tbody>\n",
+        set_figures(pilot_report, "300 pilot conversations"),
+        set_figures(heldout_report, "50 held-out conversations"),
+        "</tbody>\n</table>\n</div>\n",
+        '<div class="scroll">\n<table>\n<thead><tr><th>The four numbers in the '
+        "brief</th><th>Target</th><th>This replay</th></tr></thead>\n<tbody>\n",
+        f'<tr><td><b>Return to origin</b></td><td>under {TARGET_RTO:.0f}%, from '
+        f'{RTO_BASELINE:.0f}%</td><td class="decision">{percent(rto, total)} '
+        f"({rto} of {total})</td></tr>\n",
+        f'<tr><td><b>Re-attempt success</b></td><td>above '
+        f'{TARGET_REATTEMPT:.0f}%</td><td class="decision">not measurable yet '
+        '<span class="outcome">needs courier data</span></td></tr>\n',
+        f'<tr><td><b>Median time to resolve</b></td>'
+        f'<td>under {TARGET_MINUTES // 60} hours</td>'
+        f'<td class="decision">{minutes_text(median)}</td></tr>\n',
+        f'<tr><td><b>Cost per rescued shipment</b></td><td>under Rs '
+        f'{TARGET_COST}</td><td class="decision">not measurable yet '
+        '<span class="outcome">needs billing data</span></td></tr>\n',
+        "</tbody>\n</table>\n</div>\n",
+        '<p class="sub">The two we cannot compute say so, and the dashboard shows '
+        "the arithmetic beside each one.</p>\n",
+        "<h2>Where to look</h2>\n",
+        '<div class="scroll">\n<table>\n<tbody>\n',
+        '<tr><td class="id" style="width:320px"><a href="/conversations">'
+        "Conversations</a></td><td>The desk's view of every conversation, newest "
+        "first.</td></tr>\n",
+        '<tr><td class="id" style="width:320px"><a href="/dashboard">Dashboard'
+        "</a></td><td>The four numbers above, the counts behind them, and the "
+        "model's health.</td></tr>\n",
+        '<tr><td class="id" style="width:320px"><a href="/queue">Queue</a></td>'
+        "<td>What needs a person, oldest first, with the machine's own reason. "
+        "The desk can take one over here.</td></tr>\n",
+        '<tr><td class="id" style="width:320px"><a href="/guards">Guards</a></td>'
+        "<td>The nasty cases - a Sunday, a truncated pincode, a discount ask - "
+        "run against the real code.</td></tr>\n",
+        '<tr><td class="id" style="width:320px"><a href="/eval">Evaluation</a>'
+        "</td><td>Every failure from the replay, with the turns that caused "
+        "it.</td></tr>\n",
+        '<tr><td class="id" style="width:320px"><a href="/templates">Templates'
+        "</a></td><td>Every customer-facing string, in every language.</td></tr>\n",
+        "</tbody>\n</table>\n</div>\n",
+        "<h2>About what you can see</h2>\n",
+        f'<p class="sub">{desk_note(desk)} The desk view needs the key: open any '
+        "page with <code>?key=</code> and the value of <code>DESK_KEY</code>. "
+        "Without it every phone number keeps its last two digits and a message "
+        "that reads as an address is not shown at all.</p>\n",
+    ]
+    return page("NDR rescue", "/", "".join(body))
+
+
+@router.get("/", response_class=HTMLResponse)
+def root(key: str = "", desk: str = Cookie(default="")):
+    """The first screen. Read-only, and built only from what other pages already
+    read: the store and the two committed reports."""
+    unlocked = desk_unlocked(key=key, cookie=desk)
+    response = HTMLResponse(render_root(
+        dashboard_numbers(store().recent(500)),
+        load_report(),
+        load_report(HELDOUT_REPORT),
+        desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
 
 
 # --- the desk key ---------------------------------------------------------

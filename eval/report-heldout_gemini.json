@@ -1,0 +1,277 @@
+{
+  "data": "data/pilot/heldout_gemini.jsonl",
+  "total": 50,
+  "right": 39,
+  "accuracy": 0.78,
+  "confusion": [
+    {
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "count": 3
+    },
+    {
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "count": 3
+    },
+    {
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "count": 2
+    },
+    {
+      "gold": "reattempt",
+      "got": "HUMAN_TAKEOVER",
+      "count": 1
+    },
+    {
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "count": 1
+    },
+    {
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "count": 1
+    }
+  ],
+  "by_language": {
+    "hinglish": {
+      "total": 21,
+      "right": 18
+    },
+    "en": {
+      "total": 15,
+      "right": 11
+    },
+    "hi": {
+      "total": 9,
+      "right": 7
+    },
+    "ta": {
+      "total": 5,
+      "right": 3
+    }
+  },
+  "wrong_actions": [],
+  "safe_handoffs": [
+    {
+      "id": "CONV505",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Cash nahi hai abhi, UPI link bhej do",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV506",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "I didn't place this order, send it back.",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV510",
+      "gold": "reattempt",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Sunday ko bhej doge kya?",
+        "Accha toh Monday shaam ko kar do",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV528",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "எனக்கு வேண்டாம், திருப்பி அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV531",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI மூலம் பணம் செலுத்துகிறேன்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV536",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने ऑर्डर नहीं किया है, रद्द करें।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    }
+  ],
+  "waiting": [
+    {
+      "id": "CONV508",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "This is ridiculous, why didn't your rider even call before marking NDR?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV514",
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Stop troubling me with calls at 8am, just deliver tomorrow evening"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV515",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Who won the election yesterday?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV525",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "बंद करो यह बकवास, बार-बार मैसेज क्यों?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV543",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "I already told your support team twice, stop wasting my time"
+      ],
+      "writes": []
+    }
+  ],
+  "failures": [
+    {
+      "id": "CONV505",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Cash nahi hai abhi, UPI link bhej do",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV506",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "I didn't place this order, send it back.",
+        "Yes, correct"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV508",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "This is ridiculous, why didn't your rider even call before marking NDR?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV510",
+      "gold": "reattempt",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "Sunday ko bhej doge kya?",
+        "Accha toh Monday shaam ko kar do",
+        "Haan sahi hai"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV514",
+      "gold": "reattempt",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Stop troubling me with calls at 8am, just deliver tomorrow evening"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV515",
+      "gold": "redirect",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "Who won the election yesterday?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV525",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "बंद करो यह बकवास, बार-बार मैसेज क्यों?"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV528",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "எனக்கு வேண்டாம், திருப்பி அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV531",
+      "gold": "prepaid",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "UPI மூலம் பணம் செலுத்துகிறேன்.",
+        "ஆம், சரி"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV536",
+      "gold": "rto",
+      "got": "HUMAN_TAKEOVER",
+      "turns": [
+        "मैंने ऑर्डर नहीं किया है, रद्द करें।",
+        "हाँ, सही है"
+      ],
+      "writes": []
+    },
+    {
+      "id": "CONV543",
+      "gold": "close_politely",
+      "got": "AWAITING_REPLY",
+      "turns": [
+        "I already told your support team twice, stop wasting my time"
+      ],
+      "writes": []
+    }
+  ],
+  "extractor": "rules",
+  "generated_at": "2026-12-24T13:43:23+05:30"
+}
