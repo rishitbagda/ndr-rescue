@@ -990,7 +990,13 @@ def takeover_route(conversation_id: str, key: str = "", by: str = "",
                                  f"<h1>{title}</h1>\n<p class=\"sub\">{line}"
                                  "</p>\n"), status_code=code)
 
-    conv, note = takeover(conversation_id, by)
+    # The same lock a customer turn takes. Without it a takeover that lands while
+    # the machine is mid-turn is overwritten by that turn's save, which writes the
+    # conversation it read before the takeover existed: the record disappears and
+    # the next message is answered by the machine again.
+    from . import main as main_module
+    with main_module.lock_for(conversation_id):
+        conv, note = takeover(conversation_id, by)
     if note in ("missing", "finished"):
         code, title, line = takeover_refused(note, conversation_id)
         return HTMLResponse(page(f"NDR rescue: {title.lower()}", "/queue",
