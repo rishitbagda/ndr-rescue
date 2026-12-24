@@ -8,6 +8,7 @@ suite cannot exercise.
 """
 import os
 import sys
+import uuid
 
 import pytest
 
@@ -39,7 +40,12 @@ def test_round_trip_conversation(st):
 
 
 def test_idempotency_key_survives_a_restart(st):
-    payload = {"date": "2026-12-24", "slot": "evening"}
+    # A fresh payload every run: the key is derived from it, and this test
+    # finishes its row, so a fixed payload makes the second run against the same
+    # database find a finished key and read that as "already done". A test that
+    # only passes on a fresh database is a test that lies the second time.
+    payload = {"date": "2026-12-24", "slot": "evening",
+               "run": uuid.uuid4().hex}
     key, already = st.reserve("AWB-PG", "reattempt", payload, AT)
     assert len(key) == 32
     again, already_again = st.reserve("AWB-PG", "reattempt", payload, AT)
