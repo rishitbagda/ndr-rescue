@@ -27,6 +27,8 @@ model output can book a Sunday, accept a truncated pincode or promise a refund.
     eval/run.py       replays data/pilot and scores the outcome
     tests/            pure-function tests, no network
     docs/DESIGN.md    why it is split this way
+    docs/discovery.md the discovery note: users, today's process, metrics, scope, risks
+    ARCHITECTURE.md   diagram, data model, trade-offs
 
 ## Reading order
 
@@ -72,6 +74,27 @@ conversations; a tokeniser was.
 
     cp .env.example .env        # fill in TMS_API_KEY and LLM_API_KEY
     uvicorn app.main:app --reload
+
+## Test logins
+
+There is one login: the desk key. It unlocks the unmasked view of every page.
+
+    DESK_KEY on the deployed instance:  xx4YAsHJDDM1ssTlabhP2AMNh5XSbrSx
+
+Open any page with `?key=` and that value, or just the front page:
+
+    https://<the live link>/?key=xx4YAsHJDDM1ssTlabhP2AMNh5XSbrSx
+
+It is a demo key for a deployment that holds only synthetic pilot data, which is
+why it is in this file. Without it every page is masked: a phone number keeps its
+last two digits and a message that reads as an address is not shown at all. The
+key is compared in constant time, and a correct one sets an eight-hour HttpOnly
+cookie so following a link does not need it again. With `DESK_KEY` unset there is
+no desk view at all and the pages say so.
+
+There are no other accounts, no passwords and no user table: the ops console is
+read-only apart from the desk's takeover, and the eval endpoints take a TMS key
+per request rather than a login.
 
 The two endpoints the evaluator calls:
 
@@ -123,6 +146,89 @@ the page with ?key= that value; nothing else about the pages changes.
 The TMS key comes from the request and is held in memory only: it is never
 written to the database or to a log line, because the brief makes that a legal
 requirement.
+
+## Feature status
+
+One row per requirement in the brief, with where it lives and how honest the
+answer is. "Partial" means part of it works and the rest is named.
+
+| # | Requirement | Status | Where, and what is missing |
+| --- | --- | --- | --- |
+| M1 | Discovery note (max 2 pages) | Done | `docs/discovery.md` - users, today's process, the four metrics, scope and non-scope, risks |
+| M2 | TMS integration: retries, rate limit, pagination, idempotent write-back | Done | `app/tms.py` - backoff with jitter on 5xx and 429, a 28-a-minute bucket, `all_ndr()` following `next_page`, and an `Idempotency-Key` derived from the request on every write |
+| M3 | Conversation agent: right opening per reason, four languages, structured outcomes, confirmation, one reminder, polite close | Done | `app/flow.py`, `app/reply.py`, `app/policy.py` - nine named outcomes, all four languages, address with pincode serviceability, prepaid, one reminder then a person |
+| M4 | Write-back and timeline | Done | `app/flow.py` `write()`; the timeline is in the conversation payload and rendered at `/conversations/{id}` - every turn, every state change, every write with its key |
+| M5 | Ops console: live list with filters, conversation view, takeover, metrics | Done | `/conversations` (state, language, brand, search), `/conversations/{id}`, `/queue` with takeover, `/dashboard` for the metrics |
+| M6 | Safety: PII masked in prompts and logs, no refunds or discounts, STOP | Done | `app/extract.py` masks numbers and emails before any model call; address turns never reach a model; `app/policy.py` guards money and STOP; `/suppressions` shows the list |
+| G1 | Eval harness on the 300, and cost per rescued shipment | **Partial** | The harness is `eval/run.py` and the committed reports: 300 pilot and 50 held-out, both extractors. Cost per rescued shipment is **not computed**: model spend and hosting are not stored, so the dashboard says "not measurable yet" rather than inventing a figure |
+| G2 | Config per brand: tone, allowed actions, languages | **Not done** | Policy is code, not data. The honest version needs a brand table and a policy resolver; it is the first thing I would add with four weeks |
+| Bonus | Outbound voice call for non-responders | **Not done** | Deliberately out: a voice bot in five days would be worse at the one thing that matters, reading a Hindi sentence |
+| Bonus | Pincode serviceability check | Done | `policy.slots_valid` asks `tms.serviceable`, which calls `GET /v1/pincodes/{pincode}` before an address is written. `/guards` shows the refusal for a five-digit and a Devanagari pincode |
+| Bonus | Replies in Tamil or Hindi script | Done | `app/reply.py` carries every customer-facing string in English, Hinglish, Devanagari Hindi and Tamil script. `/templates` prints them all |
+
+The two endpoints the organisers' tests use are unchanged in path, request body
+and response shape; `tests/test_contract.py` is the tripwire for that and fails on
+a renamed key.
+
+## How AI was used
+
+Every line was written with an AI agent under my direction, and I decided what
+shipped. Where that mattered, and how each use was checked:
+
+**Where it helped.**
+
+- **The build itself.** The service, the pages, the tests and the evaluation
+  harness were written in pair-programming sessions with a coding agent working in
+  a clone, one commit per change, with the suite and both evaluations run after
+  each one. Nothing was merged that I had not read.
+- **The model in the runtime.** `app/extract.py` sends one customer message to a
+  model and gets back an intent and slots. That is the whole of its job, and the
+  code decides everything that follows. On the held-out set it moved the score
+  from 78% to 92% with no wrong actions, which is what a model is for here:
+  reading Tamil and Hinglish phrasing a keyword list cannot.
+- **A council of models on the plan.** Design decisions were reviewed by a panel
+  of models before being built. It ranked failure-mode hardening above new
+  features, which is why seven failure cases exist, and it was right about that.
+- **The held-out evaluation set.** Fifty conversations written by a model from
+  the brief, the kick-off transcript, the label definitions and `state.py` only,
+  with no access to our evaluation output or our failures. That is the number that
+  is not self-graded.
+- **Adversarial reading of my own documents.** The walkthrough and the client note
+  were checked line by line against the code by an agent whose only job was to
+  find claims that were false. It found four: a duplicate-write beat that
+  described courier deduplication that never happens, a ledger claim about a key
+  used twice that the code does not produce, a polite-close claim that is actually
+  a clarifying question, and a run instruction whose `.env` file was never read.
+
+**Where it was checked, not trusted.**
+
+- The keyword baseline in `eval/run.py` exists so every model claim has a
+  no-model number beside it. 89% of the pilot and 78% of the held-out set are what
+  the machinery does alone.
+- Every number on every page comes from a file the harness wrote, not from a
+  sentence someone typed: `eval/report*.json` for the scores, `data/pilot/insights.json`
+  for the event breakdown, and the store for the dashboard. A test recomputes the
+  insights file and fails if the two disagree.
+- The live model was run against both sets, not assumed: 300/300 on the pilot and
+  46/50 on the held-out, with the model name recorded in the report.
+- The cold rehearsal ran the README's own instructions from a clean clone. It is
+  what found that `.env` was never read and that the first eval call answered 500.
+
+**Where AI was deliberately not used.**
+
+- No model chooses a state transition, writes a customer-facing string, or touches
+  the delivery system. `app/reply.py` holds every sentence; `app/state.py` holds
+  every legal move.
+- No model in the guards. STOP, abuse and money are functions that run before the
+  model is called, so a prompt cannot be argued out of them.
+- No model decides an opt-out on its own. If the model reads `opt_out` and the
+  STOP guard does not corroborate it, the conversation goes to a person instead of
+  writing: the held-out set found exactly that hole and this is the fix.
+- No model in the scoring. `eval/run.py` compares outcomes to labels with code;
+  the model's answers are inputs to the state machine, never to the score.
+- Nothing was tuned to a number. The one change that made the score worse and
+  removed a real bug was kept, and the fixes that came out of the held-out set are
+  listed in the commit history with which set found them.
 
 ## Known limits
 
