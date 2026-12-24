@@ -15,11 +15,18 @@ import os
 import threading
 import time
 
+from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from . import extras, flow, policy, state, store as store_module, tms as tms_module
+
+# Before anything below reads os.environ: the README tells you to copy
+# .env.example to .env and fill it in, so .env has to actually be read. Nothing
+# overrides a real environment variable, which is what the host sets, so a
+# deployment behaves exactly as before.
+load_dotenv()
 
 app = FastAPI(title="NDR rescue")
 app.include_router(extras.router)
@@ -63,7 +70,12 @@ def client_for(api_key):
         raise HTTPException(400, "tms_api_key is required")
     with _guard:
         if api_key not in _clients:
-            _clients[api_key] = tms_module.Tms(api_key=api_key)
+            try:
+                _clients[api_key] = tms_module.Tms(api_key=api_key)
+            except tms_module.NotConfigured as error:
+                # A sentence naming the missing variable, not a traceback in a
+                # log nobody reads during a demo.
+                raise HTTPException(500, str(error)) from error
         return _clients[api_key]
 
 

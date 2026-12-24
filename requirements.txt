@@ -6,3 +6,5 @@ httpx==0.27.2
 # 3.2.3 has nothing to install there.
 psycopg[binary]>=3.2.10,<4
 pytest==8.3.3
+# Reads .env, which the README tells you to create and fill.
+python-dotenv==1.0.1

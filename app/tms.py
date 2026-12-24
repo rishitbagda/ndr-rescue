@@ -59,11 +59,31 @@ class RateLimiter:
         self.used += 1
 
 
+class NotConfigured(Exception):
+    """A variable the service cannot run without is missing.
+
+    Raised instead of KeyError so the request that needed it answers with a
+    sentence naming the variable, rather than a 500 and a traceback in a log
+    nobody is reading during a demo.
+    """
+
+
 class Tms:
     def __init__(self, base_url=None, api_key=None, client=None,
                  per_minute=28, sleep=time.sleep):
-        self.base_url = (base_url or os.environ["TMS_BASE_URL"]).rstrip("/")
-        self.api_key = api_key or os.environ["TMS_API_KEY"]
+        resolved_url = base_url or os.environ.get("TMS_BASE_URL")
+        if not resolved_url:
+            raise NotConfigured(
+                "TMS_BASE_URL is not set. Copy .env.example to .env and fill it "
+                "in, or set TMS_BASE_URL in the environment.")
+        self.base_url = resolved_url.rstrip("/")
+
+        resolved_key = api_key or os.environ.get("TMS_API_KEY")
+        if not resolved_key:
+            raise NotConfigured(
+                "TMS_API_KEY is not set. Send it as tms_api_key on the request, "
+                "or set TMS_API_KEY in the environment.")
+        self.api_key = resolved_key
         self.client = client or httpx.Client(timeout=15.0)
         self.limiter = RateLimiter(per_minute)
         self.sleep = sleep

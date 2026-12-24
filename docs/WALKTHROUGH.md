@@ -36,7 +36,7 @@ you run it: "this is the same call their system would make when the courier mark
       -H 'content-type: application/json' \
       -d '{"awb":"<a fresh AWB from the sandbox>","tms_api_key":"<the sandbox key>"}'
 
-The customer gets one message, in the language of their city, for the seven cities the pilot covers. Any other city falls back to English.
+The customer gets one message, in the language on their record, falling back to the language of their city, and to English after that.
 
 Now reply as the customer, in Hinglish, with a date and a slot but no ceremony:
 
@@ -217,6 +217,7 @@ model reads, the policy decides, the client writes.
 - Have a second AWB ready in case the first conversation is already in the store.
 - If the reply call answers 400 "tms_api_key is required", the instance restarted between the
   two calls. Re-send the opening call for the same AWB; it returns the same conversation rather
-  than starting a new one, and the reply call works again.
+  than starting a new one, and the reply call works again. Note what it returns: the last thing
+  the machine said, not a new opening. Do not read that response aloud.
 - Record a backup run of the whole thing the day before. If the network dies, play it and talk
   over it.
