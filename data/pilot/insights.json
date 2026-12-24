@@ -1,0 +1,136 @@
+{
+  "source": "data/pilot/ndr_events.jsonl",
+  "generated_at": "2026-12-24T10:06:56+05:30",
+  "total": 2000,
+  "by_reason_code": [
+    {
+      "name": "CUSTOMER_NOT_REACHABLE",
+      "count": 757,
+      "share": 0.3785
+    },
+    {
+      "name": "ADDRESS_ISSUE",
+      "count": 462,
+      "share": 0.231
+    },
+    {
+      "name": "FUTURE_DELIVERY_REQUESTED",
+      "count": 270,
+      "share": 0.135
+    },
+    {
+      "name": "CUSTOMER_REFUSED",
+      "count": 266,
+      "share": 0.133
+    },
+    {
+      "name": "COD_NOT_READY",
+      "count": 245,
+      "share": 0.1225
+    }
+  ],
+  "by_brand": [
+    {
+      "name": "The Souled Store",
+      "count": 232,
+      "share": 0.116
+    },
+    {
+      "name": "Bombay Shaving Co",
+      "count": 215,
+      "share": 0.1075
+    },
+    {
+      "name": "Lenskart Lite",
+      "count": 201,
+      "share": 0.1005
+    },
+    {
+      "name": "boAt",
+      "count": 201,
+      "share": 0.1005
+    },
+    {
+      "name": "Sugar Cosmetics",
+      "count": 200,
+      "share": 0.1
+    },
+    {
+      "name": "Snitch",
+      "count": 199,
+      "share": 0.0995
+    },
+    {
+      "name": "Wakefit",
+      "count": 198,
+      "share": 0.099
+    },
+    {
+      "name": "Bewakoof",
+      "count": 196,
+      "share": 0.098
+    },
+    {
+      "name": "Plum",
+      "count": 194,
+      "share": 0.097
+    },
+    {
+      "name": "Mamaearth",
+      "count": 164,
+      "share": 0.082
+    }
+  ],
+  "by_city": [
+    {
+      "name": "Hyderabad",
+      "count": 218,
+      "share": 0.109
+    },
+    {
+      "name": "Delhi",
+      "count": 211,
+      "share": 0.1055
+    },
+    {
+      "name": "Bengaluru",
+      "count": 209,
+      "share": 0.1045
+    },
+    {
+      "name": "Pune",
+      "count": 209,
+      "share": 0.1045
+    },
+    {
+      "name": "Lucknow",
+      "count": 205,
+      "share": 0.1025
+    },
+    {
+      "name": "Patna",
+      "count": 204,
+      "share": 0.102
+    },
+    {
+      "name": "Mumbai",
+      "count": 198,
+      "share": 0.099
+    },
+    {
+      "name": "Chennai",
+      "count": 196,
+      "share": 0.098
+    },
+    {
+      "name": "Coimbatore",
+      "count": 185,
+      "share": 0.0925
+    },
+    {
+      "name": "Jaipur",
+      "count": 165,
+      "share": 0.0825
+    }
+  ]
+}

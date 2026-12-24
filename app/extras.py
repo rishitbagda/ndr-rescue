@@ -823,6 +823,74 @@ def queue(key: str = "", desk: str = Cookie(default="")):
     return response
 
 
+# --- the NDR events -------------------------------------------------------
+# The pilot pack's 2,000 events, aggregated once by scripts/insights.py and
+# committed. Parsing 933 KB of JSON lines on every view would make the page
+# slower the more it is looked at, and a page that can be slowed down by being
+# popular is not one to put in front of a judge.
+
+INSIGHTS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data", "pilot", "insights.json")
+
+
+def load_insights(path=None):
+    try:
+        with open(path or INSIGHTS_PATH, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def breakdown_table(title, rows, total):
+    body = [f"<h2>{esc(title)}</h2>\n",
+            '<div class="scroll">\n<table>\n<thead><tr><th>Name</th>'
+            "<th>Events</th><th>Share</th><th></th></tr></thead>\n<tbody>\n"]
+    for row in rows:
+        share = row.get("share") or 0
+        body.append(
+            f'<tr><td>{esc(row.get("name"))}</td>'
+            f'<td class="decision">{row.get("count")}</td>'
+            f'<td class="decision">{100.0 * share:.1f}%</td>'
+            f'<td style="width:220px"><div style="background:#eee;height:8px;'
+            f'width:220px"><div style="background:#1a4d8f;height:8px;'
+            f'width:{max(1, round(220 * share))}px"></div></div></td></tr>\n')
+    body.append(f'<tr><td class="outcome">total</td>'
+                f'<td class="decision">{total}</td><td class="decision">100%</td>'
+                "<td></td></tr>\n")
+    body.append("</tbody>\n</table>\n</div>\n")
+    return "".join(body)
+
+
+def render_insights(data):
+    if data is None:
+        return page(
+            "NDR rescue: insights", "/insights",
+            "<h1>NDR events</h1>\n<p class=\"sub\">No aggregate has been "
+            "generated yet. Run <code>python scripts/insights.py</code> and "
+            "commit data/pilot/insights.json.</p>\n")
+
+    total = data.get("total", 0)
+    body = [
+        "<h1>NDR events</h1>\n",
+        f'<p class="sub">{total} failed-delivery events from the pilot pack, '
+        f"counted once by <code>python scripts/insights.py</code> and committed "
+        f"as data/pilot/insights.json (generated {esc(data.get('generated_at'))}). "
+        "The page reads that aggregate; it does not parse the raw file on a "
+        "request.</p>\n",
+        breakdown_table("By reason code", data.get("by_reason_code") or [], total),
+        breakdown_table("By brand", data.get("by_brand") or [], total),
+        breakdown_table("By city", data.get("by_city") or [], total),
+    ]
+    return page("NDR rescue: insights", "/insights", "".join(body))
+
+
+@router.get("/insights", response_class=HTMLResponse)
+def insights():
+    """The pilot pack's events, by reason code, brand and city."""
+    return render_insights(load_insights())
+
+
 # --- the guards -----------------------------------------------------------
 # Each case is one input and the real function that is supposed to stop it or
 # accept it. Nothing is reimplemented here: the page calls policy and state

@@ -77,6 +77,7 @@ them able to write to the delivery system:
     GET /eval            the last harness run, from the committed report
     GET /writes          every attempted write, its key, and the answer
     GET /queue           the conversations that need a person, oldest first
+    GET /insights        the pilot pack's events by reason code, brand and city
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
@@ -87,6 +88,10 @@ client's desk sees the full record, and proves it holds the key:
 
     DESK_KEY=<long random value> GET /conversations?key=<the same value>
     DESK_KEY=<long random value> GET /export.csv?key=<the same value>
+
+The insights page renders `data/pilot/insights.json`, which
+`python scripts/insights.py` builds from the 2,000 events. A test recomputes it
+and fails if the two disagree.
 
 The evaluation page renders `eval/report.json`. Regenerate it with
 `python eval/report.py` and commit the file; the harness never runs inside a
