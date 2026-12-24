@@ -279,8 +279,17 @@ def _handle(conv, text, at, store, tms, today, trace):
         conv["slots"] = {**conv["slots"], **parsed}
         return collect(conv, state.ADDRESS_UPDATE, at, store, tms, today)
 
-    result = extract.classify(text, today, conv["language"])
-    fresh = parse_date(dict(result["slots"]))
+    try:
+        result = extract.classify(text, today, conv["language"])
+    except Exception:  # the model is not allowed to crash a turn
+        # extract.classify already turns every failure it knows about into
+        # `unknown`. This is the case it does not know about: a raise. A turn that
+        # crashes answers nobody, and the customer is left with silence.
+        result = {"intent": "unknown", "slots": {}}
+    if not isinstance(result, dict) or "intent" not in result:
+        result = {"intent": "unknown", "slots": {}}
+    slots = result.get("slots")
+    fresh = parse_date(dict(slots) if isinstance(slots, dict) else {})
     conv["slots"] = {**conv["slots"], **fresh}
 
     intent = result["intent"]
