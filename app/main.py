@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import os
 import threading
+import time
 
 from fastapi import Cookie, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -141,6 +142,75 @@ def send_message(conversation_id: str, body: MessageIn):
             "messages": as_messages(messages)}
 
 
+# The model is the one dependency whose failure is quiet: extract.classify turns
+# any error into `unknown`, `unknown` goes to a person, and the service keeps
+# answering 200 while every customer is handed off. So health says whether the
+# configured model answered the last probe. Once, cached, and never blocking the
+# response for more than the probe's own timeout.
+
+MODEL_PROBE_TIMEOUT = 2.0
+MODEL_PROBE_EVERY = 10 * 60
+_model_probe = {"checked_at": 0.0, "answered": None, "status": None,
+                "detail": "not checked yet"}
+_model_probe_lock = threading.Lock()
+
+
+def _call_model():
+    """One tiny completion. Written into the dict it returns."""
+    import httpx
+
+    out = {}
+    try:
+        with httpx.Client(
+                base_url=os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
+                headers={"Authorization":
+                         f"Bearer {os.environ.get('LLM_API_KEY', '')}"},
+                timeout=MODEL_PROBE_TIMEOUT) as client:
+            response = client.post("/chat/completions", json={
+                "model": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
+                "max_tokens": 1,
+                "messages": [{"role": "user", "content": "ping"}],
+            })
+        out["status"] = response.status_code
+        out["answered"] = response.status_code == 200
+        out["detail"] = ("answered" if out["answered"]
+                         else f"HTTP {response.status_code}")
+    except Exception as error:  # health must never raise
+        out["answered"] = False
+        out["detail"] = type(error).__name__
+    return out
+
+
+def model_status():
+    """Whether the configured model answered the last check. Cached for ten
+    minutes, and the probe is abandoned after two seconds rather than holding the
+    health response open."""
+    name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    now = time.time()
+    with _model_probe_lock:
+        fresh = (now - _model_probe["checked_at"]) < MODEL_PROBE_EVERY
+        if fresh and _model_probe["answered"] is not None:
+            return {"name": name, **_model_probe}
+
+        if not os.environ.get("LLM_API_KEY"):
+            _model_probe.update({"checked_at": now, "answered": None,
+                                 "status": None,
+                                 "detail": "no LLM_API_KEY configured"})
+            return {"name": name, **_model_probe}
+
+    out = {}
+    thread = threading.Thread(target=lambda: out.update(_call_model()), daemon=True)
+    thread.start()
+    thread.join(MODEL_PROBE_TIMEOUT + 0.5)
+    if "answered" not in out:
+        out = {"answered": False, "status": None,
+               "detail": f"no answer within {MODEL_PROBE_TIMEOUT:.0f}s"}
+
+    with _model_probe_lock:
+        _model_probe.update({"checked_at": now, **out})
+        return {"name": name, **_model_probe}
+
+
 @app.get("/health")
 def health():
     """Touches the database on purpose: a free Postgres project pauses after a
@@ -150,12 +220,19 @@ def health():
     unset the app silently falls back to SQLite in /tmp, which on the host means
     a service that looks healthy and loses every conversation on the next
     restart. Seeing "sqlite" in production is the bug, not the reassurance.
+
+    `model` is the same argument for the other dependency: answered is true only
+    when the configured model answered the last probe, and a broken model shows
+    up here rather than only in a log line. It does not change `ok`: the service
+    is up, and the field says what is wrong with it.
     """
     try:
         store.ping()
     except Exception:
-        return {"ok": False, "db": "unreachable", "store": store.backend}
-    return {"ok": True, "db": "ok", "store": store.backend}
+        return {"ok": False, "db": "unreachable", "store": store.backend,
+                "model": model_status()}
+    return {"ok": True, "db": "ok", "store": store.backend,
+            "model": model_status()}
 
 
 # --- the page a human opens -----------------------------------------------

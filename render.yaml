@@ -15,13 +15,22 @@ services:
         value: https://d2fx6o52qv8n2b.cloudfront.net
       - key: DB_PATH
         value: /tmp/rescue.db
-      # Gemini through its OpenAI-compatible endpoint: free tier, and Helium is
-      # the model Google positions for high-volume work. Neon, the frontier one,
-      # is not on the free tier.
+      # Gemini through its OpenAI-compatible endpoint: free tier.
+      #
+      # Not gemini-helium, which this file used to name. On 2026-12-24 every
+      # request to it answered 503 "experiencing high demand" across seven
+      # attempts, and gemini-4-helium timed out past 45 seconds. The service
+      # would have looked healthy while extract.classify turned each failure into
+      # `unknown` and handed every customer to a person. /health now reports
+      # whether the model answered, so that state is visible on the page.
+      #
+      # gemini-3.5-flash-lite answered every call in about two seconds across 85
+      # classification calls on the pilot and held-out sets. 2.5-flash and
+      # 2.5-flash-lite are retired (404) on this key.
       - key: LLM_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai/
       - key: LLM_MODEL
-        value: gemini-helium
+        value: gemini-3.5-flash-lite
       # Both are prompted for when the Blueprint is created, and live only in
       # Render. Neither ever goes into the repo or into a chat.
       - key: DATABASE_URL
