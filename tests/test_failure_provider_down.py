@@ -73,7 +73,9 @@ class CountingTms:
         return self._write("opt_out")
 
 
-def test_a_refused_connection_is_unknown_not_an_exception():
+def test_a_refused_connection_is_unknown_not_an_exception(monkeypatch):
+    from app import extract
+    monkeypatch.setattr(extract.time, "sleep", lambda seconds: None)
     provider = DeadProvider()
     result = extract.classify("kal shaam bhej do", TODAY, "hinglish",
                               client=provider)
@@ -83,8 +85,10 @@ def test_a_refused_connection_is_unknown_not_an_exception():
     # is not a customer nobody could understand.
     assert result["model_error"]["detail"] == "ConnectError"
     assert result["model_error"]["tried"] == ["gpt-4o-mini"]
-    # A refused connection is not a rate limit: waiting would not help.
-    assert provider.calls == 1
+    # A refused connection is not a rate limit: it is retried, because a blip
+    # can clear, and then given up on. Three calls and two short waits, and the
+    # waits are patched out here so the suite does not sleep for two seconds.
+    assert provider.calls == 3
 
 
 def test_a_dead_provider_asks_once_then_hands_over(monkeypatch):

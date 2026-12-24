@@ -128,9 +128,26 @@ def _parse(raw):
 # A provider hiccup is not an answer about the customer's message. A 429 or a
 # 503 says "not now", and turning that into `unknown` costs the customer a
 # person, so it is worth two short waits before giving up on a model.
-RETRY_STATUSES = (429, 503)
+# A 503 means "busy": the same model may well answer in a moment, so it is worth
+# two short waits. A 429 is different - the provider measured here allows fifteen
+# requests a minute, so the bucket refills in about a minute and no wait we can
+# afford will clear it. Waiting on the same model is pure latency, and it delays
+# the next model in the chain, which is a different bucket and answered in 0.47s.
+RETRY_STATUSES = (503,)
+NO_RETRY_STATUSES = (429,)
 ATTEMPTS_PER_MODEL = 3
 RETRY_WAITS = (0.5, 1.5)
+
+# A fallback is a rescue, not a second opinion, so it gets a shorter budget than
+# the configured model: 6s against 12s. The fast fallback answers in about half a
+# second, so six seconds is twelve times its latency and still leaves a
+# slow-but-alive model room, while a dead one costs half what it did.
+def primary_timeout():
+    return float(os.environ.get("LLM_TIMEOUT_SECONDS", "12"))
+
+
+def fallback_timeout():
+    return float(os.environ.get("LLM_FALLBACK_TIMEOUT_SECONDS", "6"))
 
 # One model is a single point of failure, and this one fails by handing every
 # customer to a human while the service still answers 200. A second model in the
@@ -176,9 +193,10 @@ def _payload(name, system, body, language):
     }
 
 
-def _post(client, payload):
+def _post(client, payload, timeout=None):
     """One call, with the older-provider fallback for a rejected response_format."""
-    response = client.post("/chat/completions", json=payload)
+    extra = {} if timeout is None else {"timeout": timeout}
+    response = client.post("/chat/completions", json=payload, **extra)
     if response.status_code == 400 and "response_format" in payload:
         # Not every OpenAI-compatible provider accepts response_format.
         # Asking for JSON in the prompt is weaker, but a classification that
@@ -187,7 +205,7 @@ def _post(client, payload):
         retry["messages"] = payload["messages"] + [
             {"role": "user", "content": "Reply with the JSON object only."}
         ]
-        response = client.post("/chat/completions", json=retry)
+        response = client.post("/chat/completions", json=retry, **extra)
     return response
 
 
@@ -216,13 +234,27 @@ def classify(text, today, language="en", client=None, model=None):
             )
         for name in chain:
             payload = _payload(name, system, body, language)
+            budget = primary_timeout() if name == chain[0] else fallback_timeout()
             for attempt in range(ATTEMPTS_PER_MODEL):
                 try:
-                    response = _post(client, payload)
+                    response = _post(client, payload, timeout=budget)
                 except httpx.HTTPError as error:
-                    # A transport failure is not a rate limit: waiting will not
-                    # help, so this model is done and the next one is tried.
                     last = {"status": None, "detail": type(error).__name__}
+                    # A connection that was refused or could not be made is a
+                    # blip and gets the same waits a 503 gets. A timeout is not:
+                    # the model had its whole budget and did not finish, so
+                    # waiting again repeats the same wait. The next model has
+                    # its own, shorter one.
+                    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)) \
+                            and attempt < ATTEMPTS_PER_MODEL - 1:
+                        time.sleep(RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)])
+                        continue
+                    break
+                if response.status_code in NO_RETRY_STATUSES:
+                    # Rate limited: this model's bucket is empty and the next
+                    # model's is not. Straight on, no wait.
+                    last = {"status": response.status_code,
+                            "detail": f"HTTP {response.status_code}"}
                     break
                 if response.status_code in RETRY_STATUSES and attempt < ATTEMPTS_PER_MODEL - 1:
                     last = {"status": response.status_code,

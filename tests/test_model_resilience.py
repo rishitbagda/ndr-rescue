@@ -33,22 +33,28 @@ def answer():
     return httpx.Response(200, json={"choices": [{"message": {"content": GOOD}}]})
 
 
-def test_a_429_is_waited_out_rather_than_read_as_unreadable(monkeypatch):
+def test_a_429_moves_on_to_the_next_model_without_waiting(monkeypatch):
+    """The provider allows fifteen requests a minute, so a 429 will not clear in
+    any wait we can afford. The next model is a different bucket and answers."""
     waits = []
     monkeypatch.setattr(extract.time, "sleep", lambda seconds: waits.append(seconds))
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "gemini-3.1-flash-lite")
     seen = []
 
     def handler(request):
         seen.append(json.loads(request.content)["model"])
-        if len(seen) == 1:
+        if seen[-1] == "gemini-3.5-flash-lite":
             return httpx.Response(429, json={"error": "rate limited"})
         return answer()
 
     got = extract.classify("kal shaam bhej do", TODAY, "hinglish",
                            client=client_with(handler))
     assert got["intent"] == "reattempt"
-    assert len(seen) == 2
-    assert waits == [0.5], "one short wait, not a long one"
+    assert got["model"] == "gemini-3.1-flash-lite"
+    assert seen == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], \
+        "one try on the limited model, then straight to the next"
+    assert waits == [], "no waiting on a bucket that cannot refill in time"
 
 
 def test_two_503s_still_end_in_an_answer(monkeypatch):
@@ -87,7 +93,7 @@ def test_a_model_that_stays_busy_hands_over_to_the_fallback(monkeypatch):
     assert got["slots"] == {"date": "2026-12-23", "slot": "evening"}
     assert got["model"] == "gemini-3.5-flash"
     assert got["model_fallback"] is True
-    assert asked.count("gemini-3.5-flash-lite") == 3, "three tries before moving on"
+    assert asked.count("gemini-3.5-flash-lite") == 1, "a 429 is not retried"
     assert asked.count("gemini-3.5-flash") == 1
 
 
@@ -254,3 +260,50 @@ def test_the_probe_walks_the_same_chain_in_the_same_order(monkeypatch):
                      "gemini-3.5-flash"]
     assert out["answered"] is False
     assert out["status"] == 429
+
+
+# --- what the customer waits -------------------------------------------------
+
+def test_the_primary_gets_twelve_seconds_and_a_fallback_six(monkeypatch):
+    """Measured from the calls themselves: the budget each attempt is given."""
+    monkeypatch.delenv("LLM_FALLBACK_MODELS", raising=False)
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("LLM_FALLBACK_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+    budgets = []
+
+    def handler(request):
+        budgets.append(request.extensions.get("timeout"))
+        return httpx.Response(429, json={"error": "quota"})
+
+    extract.classify("kal shaam bhej do", TODAY, "hinglish",
+                     client=client_with(handler))
+    assert len(budgets) == 3
+    read = [(b.get("read") if isinstance(b, dict) else getattr(b, "read", b))
+            for b in budgets]
+    assert [round(float(b), 1) for b in read] == [12.0, 6.0, 6.0]
+
+
+def test_a_rate_limited_turn_costs_almost_nothing(monkeypatch):
+    """The number the customer waits, measured rather than argued: one fast fail
+    on the limited model, then the next model's answer."""
+    import time as _time
+
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "gemini-3.1-flash-lite")
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content)["model"])
+        if calls[-1] == "gemini-3.5-flash-lite":
+            return httpx.Response(429, json={"error": "quota"})
+        return answer()
+
+    started = _time.perf_counter()
+    got = extract.classify("kal shaam bhej do", TODAY, "hinglish",
+                           client=client_with(handler))
+    elapsed = _time.perf_counter() - started
+    print(f"\nrate-limited turn: {elapsed * 1000:.1f}ms, {len(calls)} calls")
+    assert got["intent"] == "reattempt"
+    assert len(calls) == 2
+    assert elapsed < 0.5, f"a rate-limited turn took {elapsed:.2f}s"

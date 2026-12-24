@@ -217,9 +217,19 @@ the check.
 
 **Four fixes, each in its own layer.**
 
-*Retry, because "not now" is not an answer.* A 429 or a 503 gets two short waits
-(0.5s, then 1.5s) and a second and third try. A transport error does not: a
-refused connection will still be refused, and waiting only delays the handover.
+*Retry what waiting can fix, and only that.* A 503 means busy, so it gets two
+short waits (0.5s, then 1.5s) and two more tries. A refused connection gets the
+same. A 429 gets no retry at all: the provider allows fifteen requests a minute,
+so the bucket refills in about a minute and no wait we can afford clears it.
+Waiting on the same model is pure latency, and it delays the next model in the
+chain, which is a different bucket and answered in 0.47s. A timeout is not
+retried either: the model had its whole budget and did not finish, so a second
+attempt repeats the same wait.
+
+Each attempt carries its own budget: 12s for the configured model, 6s for a
+fallback. So a turn where every model hangs is 24s rather than 36s, a
+rate-limited turn is two round trips and no waiting, and the waits a 503 path can
+ask for are 6s in total.
 
 *Fall over, because one model is one point of failure.* After three failures the
 next model in the same family is tried before the message becomes `unknown`:
