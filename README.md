@@ -72,6 +72,7 @@ And the pages for a person, all read-only, no auth, no JavaScript, and none of
 them able to write to the delivery system:
 
     GET /conversations   every conversation in the store, newest first
+    GET /conversations/{id}  one conversation, turn by turn, with its writes
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns

@@ -155,6 +155,9 @@ def new(conversation_id, awb, ndr_id, reason_code, language, city="", phone="", 
         "slots": {},
         "writes": [],
         "timeline": [],
+        # One record per turn, so the audit page can show what was decided and
+        # not only where the conversation ended up.
+        "turns": [],
     }
 
 

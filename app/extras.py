@@ -64,6 +64,8 @@ HEAD = """<!doctype html>
   .ok { color: #1a7f37; font-weight: 600; }
   .bad { color: #b42318; font-weight: 600; }
   .note { color: #8a5a00; font-weight: 600; }
+  h2 { font-size: 16px; margin: 26px 0 8px; }
+  td a { color: #1a4d8f; text-decoration: none; }
   p.foot { color: #999; font-size: 12px; margin-top: 28px;
            font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   textarea { font: inherit; font-size: 13px; padding: 6px; border: 1px solid #ccc;
@@ -209,6 +211,172 @@ def cell(value):
     """A table cell: masked, then escaped. In that order, so a masked digit
     cannot be escaped into something a browser renders differently."""
     return esc(mask_phones(value))
+
+
+# --- one conversation, in full --------------------------------------------
+# The audit view: what the customer said, what the machine read, which guard
+# fired, what state it moved between, and what went to the delivery system with
+# which idempotency key. Everything here is already stored; nothing is inferred
+# and nothing is written.
+
+def customer_text(text, desk=False):
+    """A message as a page shows it: escaped, phone numbers masked, and an
+    address replaced entirely unless the desk is looking."""
+    if text in (None, ""):
+        return "-"
+    if not desk and policy.looks_like_address(str(text)):
+        return "[address message, not shown]"
+    return shown(text, desk)
+
+
+def slots_text(slots, desk=False):
+    """The slots as the machine read them, with an address replaced for anyone
+    without the desk key."""
+    if not slots:
+        return "-"
+    clean = {}
+    for name, value in slots.items():
+        if not desk and name in ("house", "landmark"):
+            clean[name] = "[address]"
+        else:
+            clean[name] = value
+    return json.dumps(clean, ensure_ascii=False, sort_keys=True)
+
+
+def detail_text(entry, desk=False):
+    """The rest of a timeline entry, as text, with the same masking as the rest
+    of the page."""
+    rest = {name: value for name, value in entry.items()
+            if name not in ("at", "event", "from", "to")}
+    if not rest:
+        return ""
+    if not desk and isinstance(rest.get("text"), str) \
+            and policy.looks_like_address(rest["text"]):
+        rest["text"] = "[address message, not shown]"
+    return shown(json.dumps(rest, ensure_ascii=False, sort_keys=True), desk)
+
+
+def writes_for(conv):
+    """Every write this conversation attempted, and what came back.
+
+    The key and the action are in the timeline; whether it went out is in the
+    writes table, which is the only place that knows.
+    """
+    rows = []
+    for entry in conv.get("timeline", []):
+        if entry.get("event") != "write_attempted":
+            continue
+        key = entry.get("key", "")
+        stored = store().get_write(key) if key else None
+        rows.append({
+            "action": entry.get("action", ""),
+            "key": key,
+            "status": stored["status"] if stored else "not found",
+            "response": stored["response"] if stored else "",
+        })
+    return rows
+
+
+def render_conversation(conv, desk=False):
+    conversation_id = conv.get("conversation_id", "")
+    turns = conv.get("turns") or []
+    last_at = turns[-1]["at"] if turns else ""
+    summary = (f'{conv.get("brand") or "-"} &middot; {conv.get("awb") or "-"} '
+               f'&middot; {conv.get("reason_code") or "-"} &middot; '
+               f'language {conv.get("language") or "-"} &middot; '
+               f'last activity {last_at or "-"}')
+    body = [f"<h1>{shown(conversation_id, desk)}</h1>\n",
+            f'<p class="sub">{summary}</p>\n',
+            f'<p class="sub">State <b>{shown(conv.get("state"), desk)}</b>'
+            + (f', outcome <b>{shown(conv.get("outcome"), desk)}</b>'
+               if conv.get("outcome") else "")
+            + ". Read-only: this page is built from what was saved, and it "
+              "writes nothing.</p>\n"]
+
+    if not turns:
+        body.append('<p class="empty">This conversation was stored before each '
+                    "turn was recorded, so only the state timeline below can be "
+                    "shown. Newer conversations show every turn.</p>\n")
+    else:
+        body.append('<div class="scroll">\n<table>\n<thead><tr><th>#</th>'
+                    "<th>When</th><th>The customer said</th>"
+                    "<th>What the machine read</th><th>State</th>"
+                    "<th>What we sent</th></tr></thead>\n<tbody>\n")
+        for number, turn in enumerate(turns, start=1):
+            read = []
+            if turn.get("intent"):
+                read.append(f'intent <b>{esc(turn["intent"])}</b>')
+            if turn.get("slots"):
+                read.append(f'slots {esc(slots_text(turn["slots"], desk))}')
+            if turn.get("guard"):
+                read.append(f'<span class="bad">guard: {esc(turn["guard"])}</span>')
+            if turn.get("note"):
+                read.append(f'<span class="outcome">{esc(turn["note"])}</span>')
+            replies = "<br>".join(customer_text(reply, desk)
+                                  for reply in turn.get("replies") or []) or "-"
+            body.append(
+                f"<tr><td>{number}</td>"
+                f'<td class="time">{esc(turn.get("at"))}</td>'
+                f"<td class=\"msg\">{customer_text(turn.get('customer'), desk)}</td>"
+                f'<td class="decision">{"<br>".join(read) or "-"}</td>'
+                f'<td class="time">{esc(turn.get("from"))} &rarr; '
+                f'{esc(turn.get("to"))}</td>'
+                f'<td class="msg">{replies}</td></tr>\n'
+            )
+        body.append("</tbody>\n</table>\n</div>\n")
+
+    writes = writes_for(conv)
+    body.append('<h2>Writes to the delivery system</h2>\n')
+    if writes:
+        body.append('<div class="scroll">\n<table>\n<thead><tr><th>Action</th>'
+                    "<th>Idempotency key</th><th>Status</th><th>What came back</th>"
+                    "</tr></thead>\n<tbody>\n")
+        for write in writes:
+            body.append(f'<tr><td>{esc(write["action"])}</td>'
+                        f'<td class="id">{esc(write["key"])}</td>'
+                        f'<td>{esc(write["status"])}</td>'
+                        f'<td class="decision">{esc(str(write["response"])[:300])}'
+                        "</td></tr>\n")
+        body.append("</tbody>\n</table>\n</div>\n")
+    else:
+        body.append('<p class="empty">Nothing was written for this '
+                    "conversation.</p>\n")
+
+    body.append("<h2>Every state change</h2>\n"
+                '<div class="scroll">\n<table>\n<thead><tr><th>When</th>'
+                "<th>Event</th><th>From</th><th>To</th><th>Details</th>"
+                "</tr></thead>\n<tbody>\n")
+    for entry in conv.get("timeline", []):
+        body.append(f'<tr><td class="time">{esc(entry.get("at"))}</td>'
+                    f'<td>{esc(entry.get("event"))}</td>'
+                    f'<td>{esc(entry.get("from"))}</td>'
+                    f'<td>{esc(entry.get("to"))}</td>'
+                    f'<td class="decision">{detail_text(entry, desk)}</td></tr>\n')
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page(f"NDR rescue: {conversation_id}", "/conversations", "".join(body))
+
+
+@router.get("/conversations/{conversation_id}", response_class=HTMLResponse)
+def conversation(conversation_id: str, key: str = "",
+                 desk: str = Cookie(default="")):
+    """One conversation, turn by turn, for a person checking what happened.
+
+    Read-only: it loads the conversation and the writes table and renders them.
+    Nothing here can move a conversation or call the delivery system.
+    """
+    unlocked = desk_unlocked(key=key, cookie=desk)
+    conv = store().load(conversation_id)
+    if conv is None:
+        return HTMLResponse(page(
+            "NDR rescue: not found", "/conversations",
+            f"<h1>No such conversation</h1>\n<p class=\"sub\">Nothing is stored "
+            f"under {esc(conversation_id)}. It may have been created on a "
+            "different instance, or never existed.</p>\n"),
+            status_code=404)
+    response = HTMLResponse(render_conversation(conv, desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
 
 
 # --- the guards -----------------------------------------------------------

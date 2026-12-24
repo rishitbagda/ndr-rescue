@@ -134,6 +134,10 @@ def start(ndr, at, store, tms, today):
     reason = ineligible(ndr, store, tms)
     if reason:
         conv = state.advance(conv, "suppress", at, reason=reason)
+        conv["turns"] = [{"at": at, "customer": None, "replies": [],
+                          "intent": None, "slots": {}, "guard": None,
+                          "note": reason, "from": state.INGESTED,
+                          "to": conv["state"]}]
         store.save(conv, at)
         return conv, []
 
@@ -143,6 +147,10 @@ def start(ndr, at, store, tms, today):
         brand=brand_of(ndr), amount=amount_of(ndr),
     )
     conv = state.advance(conv, "opened", at, text=text)
+    conv["turns"] = [{"at": at, "customer": None, "replies": [text],
+                      "intent": None, "slots": {}, "guard": None,
+                      "note": "the opening message", "from": state.INGESTED,
+                      "to": conv["state"]}]
     store.save(conv, at)
     return conv, [text]
 
@@ -164,10 +172,31 @@ def ineligible(ndr, store, tms):
 # --- one customer message -------------------------------------------------
 
 def handle(conv, text, at, store, tms, today):
-    """One inbound message. Returns (conv, messages)."""
+    """One inbound message. Returns (conv, messages).
+
+    The turn is recorded on the conversation before it is returned: what the
+    customer said, what the machine read, which guard fired, the state it came
+    from and went to, and what we sent back. The audit page reads that record;
+    conversations stored before it existed show their state timeline instead.
+    """
     if conv["state"] in state.FINAL:
         return conv, []
 
+    before = conv["state"]
+    trace = {"intent": None, "slots": {}, "guard": None, "note": ""}
+    conv, messages = _handle(conv, text, at, store, tms, today, trace)
+
+    conv["turns"] = conv.get("turns", []) + [{
+        "at": at, "customer": text, "replies": messages,
+        "intent": trace["intent"], "slots": trace["slots"],
+        "guard": trace["guard"], "note": trace["note"],
+        "from": before, "to": conv["state"],
+    }]
+    store.save(conv, at)
+    return conv, messages
+
+
+def _handle(conv, text, at, store, tms, today, trace):
     conv = dict(conv)
     conv["language"] = reply.language_for(text, conv["language"])
 
@@ -182,19 +211,26 @@ def handle(conv, text, at, store, tms, today):
 
     # Guards run before the model, so a STOP does not depend on a sample.
     if policy.is_stop(text):
+        trace["guard"] = "stop"
         return finish(conv, state.OPT_OUT, at, store, tms)
     if policy.is_abuse(text):
+        trace["guard"] = "abuse"
         return finish(conv, state.CLOSE_POLITELY, at, store, tms)
     if policy.is_money_ask(text):
+        trace["guard"] = "money"
         return finish(conv, state.NO_PROMISE, at, store, tms)
 
     # A read-back is waiting on a yes or a no, not on a new intent.
     if conv.get("awaiting_confirm"):
         if is_yes(text):
+            trace["intent"] = conv["intent"]
+            trace["note"] = "confirmed the read-back"
             conv["outcome"] = conv["intent"]
             conv = state.advance(conv, "write", at, text=text)
             return write(conv, at, store, tms)
         if is_no(text):
+            trace["intent"] = conv["intent"]
+            trace["note"] = "rejected the read-back, so it asks again"
             conv["awaiting_confirm"] = False
             conv["slots"] = {}
             conv = state.advance(conv, "reask", at, text=text)
@@ -211,7 +247,11 @@ def handle(conv, text, at, store, tms, today):
         or conv.get("reason_code") == "ADDRESS_ISSUE"
     )
     if address_expected and policy.looks_like_address(text):
-        conv["slots"] = {**conv["slots"], **policy.parse_address(text)}
+        parsed = policy.parse_address(text)
+        trace["intent"] = "address_update"
+        trace["slots"] = parsed
+        trace["note"] = "read here, never sent to the model"
+        conv["slots"] = {**conv["slots"], **parsed}
         return collect(conv, state.ADDRESS_UPDATE, at, store, tms, today)
 
     result = extract.classify(text, today, conv["language"])
@@ -219,9 +259,12 @@ def handle(conv, text, at, store, tms, today):
     conv["slots"] = {**conv["slots"], **fresh}
 
     intent = result["intent"]
+    trace["intent"] = intent
+    trace["slots"] = fresh
     if intent == state.REATTEMPT and not is_reattempt_request(fresh, conv.get("asked", "")):
         # The date that came with this message goes with it: it was part of a
         # sentence about something else.
+        trace["note"] = "a date on its own is not a re-attempt"
         conv["slots"] = {k: v for k, v in conv["slots"].items() if k not in fresh}
         intent = "unknown"
 
@@ -357,6 +400,10 @@ def remind(conv, at, store):
     conv = state.advance(conv, "reminder_due", at)
     conv["reminded"] = True
     text = reply.render("reminder", conv["language"], brand=conv.get("brand") or "your")
+    conv["turns"] = conv.get("turns", []) + [{
+        "at": at, "customer": None, "replies": [text], "intent": None,
+        "slots": {}, "guard": None, "note": "the reminder, sent once",
+        "from": state.AWAITING_REPLY, "to": conv["state"]}]
     store.save(conv, at)
     return conv, [text]
 
@@ -366,6 +413,10 @@ def expire(conv, at, store):
     if conv["state"] != state.REMINDER_SENT:
         return conv, []
     conv = state.advance(conv, "no_reply", at)
+    conv["turns"] = conv.get("turns", []) + [{
+        "at": at, "customer": None, "replies": [], "intent": None, "slots": {},
+        "guard": None, "note": "no reply, so the desk has it",
+        "from": state.REMINDER_SENT, "to": conv["state"]}]
     store.save(conv, at)
     return conv, []
 
