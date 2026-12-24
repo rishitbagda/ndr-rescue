@@ -89,7 +89,8 @@ Point at the known limitation row at the bottom.
 
 Send the same confirmation twice.
 
-    curl -s -X POST .../messages -d '{"text":"haan sahi hai"}'
+    curl -s -X POST .../messages \
+      -H 'content-type: application/json' -d '{"text":"haan sahi hai"}'
 
 > Nothing happens, and that is the answer. The conversation has already finished, so the second
 > message is answered from the record, not re-processed: no second write, no second booking. A
@@ -214,5 +215,8 @@ model reads, the policy decides, the client writes.
   takes about fifty seconds to wake.
 - Have the terminal block ready with the AWB and the key already in it, so nothing is typed live.
 - Have a second AWB ready in case the first conversation is already in the store.
+- If the reply call answers 400 "tms_api_key is required", the instance restarted between the
+  two calls. Re-send the opening call for the same AWB; it returns the same conversation rather
+  than starting a new one, and the reply call works again.
 - Record a backup run of the whole thing the day before. If the network dies, play it and talk
   over it.
