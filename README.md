@@ -76,6 +76,7 @@ them able to write to the delivery system:
     GET /dashboard       the client's four numbers, and the ones we cannot compute
     GET /eval            the last harness run, from the committed report
     GET /writes          every attempted write, its key, and the answer
+    GET /queue           the conversations that need a person, oldest first
     GET /guards          the nine nasty cases, run against the real code
     GET /templates       every customer string, in every language, by stage
     GET /export.csv      the same list as CSV, streamed, allowlisted columns

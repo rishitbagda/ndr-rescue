@@ -93,7 +93,8 @@ def esc(value):
 def nav(here):
     """One line of links, so a page is never a dead end."""
     items = (("Conversations", "/conversations"), ("Dashboard", "/dashboard"),
-             ("Eval", "/eval"), ("Writes", "/writes"), ("Guards", "/guards"),
+             ("Eval", "/eval"), ("Writes", "/writes"), ("Queue", "/queue"),
+             ("Guards", "/guards"),
              ("Templates", "/templates"), ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
@@ -722,6 +723,101 @@ def writes(key: str = "", desk: str = Cookie(default="")):
     """
     unlocked = desk_unlocked(key=key, cookie=desk)
     response = HTMLResponse(render_writes(store().recent_writes(200), desk=unlocked))
+    if unlocked:
+        set_desk_cookie(response)
+    return response
+
+
+# --- the desk queue -------------------------------------------------------
+# What a person has to pick up, oldest first, and why. Read-only on purpose: a
+# button that changes a conversation would be a second write path, and there is
+# exactly one of those.
+
+def queue_reason(conv, write_statuses):
+    """Why this conversation is on the list, in the machine's own words."""
+    if "unknown" in write_statuses:
+        return "a write to the delivery system did not confirm, so nobody knows if it landed"
+    for entry in reversed(conv.get("timeline") or []):
+        if entry.get("event") == "handoff" and entry.get("why"):
+            return entry["why"]
+    return "handed to a person"
+
+
+def desk_queue(rows, writes):
+    """The conversations that need a person, oldest first."""
+    statuses = {}
+    for write in writes:
+        statuses.setdefault(write.get("conversation_id"), []).append(write.get("status"))
+    unknown = {cid for cid, seen in statuses.items() if "unknown" in seen}
+
+    queue = []
+    for row in rows:
+        conversation_id = row.get("conversation_id")
+        if row.get("state") != state.HUMAN_TAKEOVER and conversation_id not in unknown:
+            continue
+        conv = payload_of(row)
+        queue.append({
+            "id": conversation_id,
+            "awb": row.get("awb"),
+            "state": row.get("state"),
+            "since": row.get("updated_at"),
+            "reason": queue_reason(conv, statuses.get(conversation_id, [])),
+            "last": last_turn_text(conv),
+        })
+    queue.sort(key=lambda item: (as_sortable(item["since"]), item["id"] or ""))
+    return queue
+
+
+def as_sortable(text):
+    """A timestamp for ordering only. Some rows carry an offset and some do not,
+    and comparing an aware datetime with a naive one raises."""
+    try:
+        return dt.datetime.fromisoformat(str(text)).replace(tzinfo=None)
+    except (TypeError, ValueError):
+        return dt.datetime.min
+
+
+def last_turn_text(conv):
+    for turn in reversed(conv.get("turns") or []):
+        if turn.get("customer"):
+            return turn["customer"]
+        if turn.get("replies"):
+            return turn["replies"][-1]
+    return ""
+
+
+def render_queue(queue, desk=False):
+    body = [
+        "<h1>Desk queue</h1>\n",
+        f'<p class="sub">{len(queue)} conversations need a person, oldest first. '
+        "Read-only: this page cannot change a conversation, because a button "
+        "that did would be a second write path.</p>\n",
+    ]
+    if not queue:
+        body.append('<p class="empty">Nothing is waiting for a person.</p>\n')
+        return page("NDR rescue: desk queue", "/queue", "".join(body))
+
+    body.append('<div class="scroll">\n<table>\n<thead><tr><th>Waiting since</th>'
+                "<th>Conversation</th><th>State</th><th>Why it is here</th>"
+                "<th>Last thing said</th></tr></thead>\n<tbody>\n")
+    for item in queue:
+        body.append(
+            f'<tr><td class="time">{esc(item["since"])}</td>'
+            f'<td class="id">{conversation_link(item["id"], desk)}</td>'
+            f'<td>{esc(item["state"])}</td>'
+            f'<td>{esc(item["reason"])}</td>'
+            f'<td class="msg">{customer_text(item["last"], desk)}</td></tr>\n')
+    body.append("</tbody>\n</table>\n</div>\n")
+    return page("NDR rescue: desk queue", "/queue", "".join(body))
+
+
+@router.get("/queue", response_class=HTMLResponse)
+def queue(key: str = "", desk: str = Cookie(default="")):
+    """Conversations a person has to pick up: handed over, or a write that did
+    not confirm."""
+    unlocked = desk_unlocked(key=key, cookie=desk)
+    response = HTMLResponse(render_queue(
+        desk_queue(store().recent(500), store().recent_writes(200)), desk=unlocked))
     if unlocked:
         set_desk_cookie(response)
     return response
