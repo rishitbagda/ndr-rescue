@@ -31,8 +31,10 @@ model output can book a Sunday, accept a truncated pincode or promise a refund.
 ## Reading order
 
 `docs/CLIENT_NOTE.md` first: one page, written for the client, no code. Then
-`state.py`, then `policy.py`. Those two are the whole design and they take about
-five minutes. Everything else is plumbing around them.
+`docs/WALKTHROUGH.md`: the twenty-minute demo, five beats, with the questions a
+judge asks and the answers. Then `state.py`, then `policy.py`. Those two are the
+whole design and they take about five minutes. Everything else is plumbing
+around them.
 
 ## Running the tests
 

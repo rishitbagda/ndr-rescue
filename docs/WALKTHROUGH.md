@@ -1,0 +1,208 @@
+# Twenty-minute walkthrough
+
+Five beats, in this order. Each one is a thing on the screen, not a slide. Total 20 minutes
+with two minutes of slack inside the last beat for the first question.
+
+The one sentence to keep landing: **the model reads; the code acts.** Say it at 2:00, show it
+at 6:00, prove it at 10:00, and let them try to break it at 12:00.
+
+---
+
+## 0:00 - 2:00 The problem, in her numbers
+
+Open the root page. Do not narrate the page yet; it is there so they can see the shape of the
+thing while you talk.
+
+> About eighteen percent of cash-on-delivery shipments fail on the first attempt. A forty-person
+> desk calls those customers from a spreadsheet and reaches about a third of them, usually after
+> the courier has already marked the parcel for return. Every return costs the brand one hundred
+> and fifty to two hundred rupees in two-way freight, and brands are leaving over it.
+>
+> The brief asks for four things: reach every customer within thirty minutes, fix what can be
+> fixed, write the result back into the courier's system, and let the desk see everything and
+> take over.
+
+Point at the numbers table on the root page.
+
+> Everything on this page is measured by a harness in the repo, not asserted. I will come back
+> to it.
+
+## 2:00 - 6:00 One rescue, live
+
+Send the opening for a fresh AWB. Have this ready in a terminal, and say what it is before
+you run it: "this is the same call their system would make when the courier marks a failure."
+
+    curl -s -X POST https://ndr-rescue-w74i.onrender.com/api/eval/conversations \
+      -H 'content-type: application/json' \
+      -d '{"awb":"<a fresh AWB from the sandbox>","tms_api_key":"<the sandbox key>"}'
+
+The customer gets one message, in the language of their city.
+
+Now reply as the customer, in Hinglish, with a date and a slot but no ceremony:
+
+    curl -s -X POST https://ndr-rescue-w74i.onrender.com/api/eval/conversations/<id>/messages \
+      -H 'content-type: application/json' -d '{"text":"kal shaam 6 baje bhej do"}'
+
+> Watch what it does: it does not book. It reads back what it understood and asks me to confirm.
+
+Confirm. It books, and says so.
+
+Now open `/conversations/<id>` on screen.
+
+> This is the audit view, and it is the page I would want if I were the desk. Every turn: what
+> the customer said, what the machine read out of it, which rule fired, what state it moved
+> from and to, and the one write, with the idempotency key it used.
+
+Point at the key.
+
+> That key is the whole duplicate story, and I will come back to it.
+
+## 6:00 - 10:00 The three things it must never do
+
+Open `/guards`.
+
+> A model can be talked into anything. So the rules that must never fail are not in the prompt,
+> they are functions, and this page runs the real ones.
+
+Click Sunday, the five-digit pincode, the refund, STOP, and "stop wasting my time".
+
+> Sunday is refused because nobody delivers on a Sunday. Five digits is refused because a
+> pincode is six. A refund is caught before the model is even consulted. STOP suppresses and
+> the customer is never messaged again. "Stop wasting my time" is not an opt-out, and the
+> conversation carries on politely, because being rude is not the same as unsubscribing.
+
+Then use the "try your own" box with something they suggest, or with `15% off if I pay online
+now` if nobody suggests anything.
+
+> That one is a real bug the evaluation found this week. The money guard matched whole words,
+> and a percent sign is not a word, so a discount question sailed past the rule that has to
+> hold. It is fixed and tested now.
+
+Point at the known limitation row at the bottom.
+
+> This row is a limitation and it is on the page on purpose: we check that an address is
+> complete, not that it exists. A house number that does not exist will pass. The desk corrects
+> it, and I would rather show you that than have you find it.
+
+## 10:00 - 13:00 The duplicate, and the failure
+
+Send the same confirmation twice.
+
+    curl -s -X POST .../messages -d '{"text":"haan sahi hai"}'
+
+> One write. The second call reused the key, and the courier's system deduplicated on it.
+
+Open `/writes`.
+
+> Every attempted write, with its key, its status, and what came back. This row says the same
+> key was used twice, which is what a retry looks like when it is safe.
+
+Open `/queue`, point at a row whose write is unknown.
+
+> This is the case that scares me most: we sent the write and never heard back. It might have
+> landed. So we do not retry, because a retry is how a courier ends up with the same parcel
+> twice in his run. It goes to a person, the key is preserved, and if they retry, the key makes
+> it safe.
+
+> Your hidden tests replay duplicate and failure cases, so I built those tests first. Seven of
+> them: the same event twice and concurrently, a write whose response never arrives, a restart
+> between the write and the reply, a malformed model reply, STOP followed by another message, a
+> takeover arriving mid-turn, and two customers interleaved.
+
+## 13:00 - 17:00 The numbers, and where they are weak
+
+Back to the root page, the table.
+
+> Two sets. The first is 300 labelled pilot conversations; the second is 50 written
+> independently by a model that never saw our failures, so nobody here has tuned against it.
+>
+> With the model reading: 100% on the first, 92% on the second. With no model at all, just
+> keyword rules: 89% and 78%. The second number in each pair is the honest floor, and the
+> second set is the one to plan against, because the first is the set the machine was built
+> against.
+>
+> Zero wrong actions in all four runs. That is the number I care about most: no write, and no
+> decision that writes, that the label did not ask for.
+
+If they ask about the 100%:
+
+> It means the machine and the labels agree, which is a check on the machinery. It is not
+> evidence about a new customer, and I would not quote it on its own.
+
+Tamil:
+
+> The keyword baseline is 75% on Tamil against 95% on Hinglish. The model is five for five on
+> the held-out Tamil rows. That gap was vocabulary, not machinery: Tamil is agglutinative, and
+> the baseline matched stems that the inflected form does not contain. The fix is the model,
+> not a longer word list, and I did not add words to flatter the number.
+
+The two rows that say "not measurable yet":
+
+> Re-attempt success needs the courier's next run, and cost per rescue needs a month of model
+> and hosting spend. I could have put a number there. Both would have been invented.
+
+## 17:00 - 20:00 What I would do next, then questions
+
+> With four weeks: per-brand policy as configuration rather than code, so a second client is a
+> data change; and the cost per rescue instrumented properly, because that is what finance asks
+> for before they approve anything larger.
+>
+> The thing I would not claim is that this cuts your RTO. That takes four weeks of your data,
+> and a pilot week cannot show it.
+
+---
+
+## Questions they will ask, and the answers
+
+**Why use a model at all when keywords get 89%?**
+Because the 11% is the part that costs money. The keyword version hands 21 of 300 to a human
+and gets 78% on conversations it has never seen; the model gets 92% on those. The model is not
+there to be clever, it is there to read Tamil and Hinglish phrasing a word list cannot.
+
+**Why did accuracy drop from 100% to 92%?**
+Because the first set is the one the machine was built against. The second was written by
+something that never saw our failures. The drop is the measurement working, not the system
+failing.
+
+**The delivery system accepts the write but the response times out. What happens?**
+Nothing is retried. The write is recorded as unknown, the conversation goes to a person, and
+the idempotency key is kept so that if they retry, the courier deduplicates. A duplicate
+booking costs the brand money and the courier a penalty, so the safe failure is a human, not a
+retry.
+
+**Two messages arrive at once?**
+One conversation per NDR, a per-conversation lock around the turn, and an idempotency key
+derived from the request rather than generated. Two identical messages produce one write; there
+is a test that fires them simultaneously through a barrier and asserts one call reached the
+delivery system.
+
+**How do you stop it replying after a person takes over?**
+The takeover takes the same lock the turn takes, so a claim that lands mid-turn is not
+overwritten. After it, the flow answers nothing for that conversation: no reply, no write, no
+state change. The customer's message is still recorded so the desk can see it.
+
+**Does "zero wrong actions" prove it is safe?**
+No. It is zero observed in 350 conversations, and with zero in fifty the true rate could still
+be a few percent. What is structural is the other half: no model output reaches a write without
+a guard and a validation deciding it should.
+
+**How is customer data protected?**
+Two layers. Phone numbers and emails are masked before any text reaches a model, and address
+turns never reach the model at all, they are parsed locally. On the pages, everything is masked
+by default; full records need the desk key, and the key is not in the repo.
+
+**What would you change for two thousand brands?**
+Policy per brand as configuration, a cost meter per conversation, and a soak test against the
+real sandbox rather than a recording one. The architecture already separates the three: the
+model reads, the policy decides, the client writes.
+
+---
+
+## Before you start
+
+- Open the live URL once, five minutes early. The free instance sleeps, and the first request
+  takes about fifty seconds to wake.
+- Have the terminal block ready with the AWB and the key already in it, so nothing is typed live.
+- Have a second AWB ready in case the first conversation is already in the store.
+- Record a backup run of the whole thing the day before. If the network dies, play it and talk
+  over it.
