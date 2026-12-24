@@ -313,7 +313,18 @@ def _handle(conv, text, at, store, tms, today, trace):
         return conv, [reply.render("confirm_rto", conv["language"])]
     if intent in (state.REDIRECT, extract.OFF_TOPIC):
         return finish(conv, state.REDIRECT, at, store, tms)
-    if intent in (state.OPT_OUT, state.CLOSE_POLITELY, state.NO_PROMISE):
+    if intent == state.OPT_OUT:
+        # An opt-out is a write, and it silences a number permanently. The STOP
+        # guard is the authority on it: the guards run before the model, so
+        # reaching here means the model read an opt-out that the phrase list did
+        # not corroborate. Either the model is wrong and a write costs the brand
+        # a customer, or the phrase list missed a real STOP and closing politely
+        # would leave them on the list. Both are a person's call, not ours.
+        conv = state.advance(conv, "handoff", at,
+                             why="the model read an opt-out the STOP guard did not")
+        store.save(conv, at)
+        return conv, [reply.render("unsure", conv["language"])]
+    if intent in (state.CLOSE_POLITELY, state.NO_PROMISE):
         return finish(conv, intent, at, store, tms)
 
     # Unknown: one clarifying question, then a human. Once per conversation, so
