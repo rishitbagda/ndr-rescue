@@ -1033,6 +1033,8 @@ def queue_reason(conv, write_statuses):
     """Why this conversation is on the list, in the machine's own words."""
     if "unknown" in write_statuses:
         return "a write to the delivery system did not confirm, so nobody knows if it landed"
+    if conv.get("needs_person"):
+        return "a message arrived after the booking, so a person has to look at it"
     for entry in reversed(conv.get("timeline") or []):
         if entry.get("event") == "handoff" and entry.get("why"):
             return entry["why"]
@@ -1049,9 +1051,14 @@ def desk_queue(rows, writes):
     queue = []
     for row in rows:
         conversation_id = row.get("conversation_id")
-        if row.get("state") != state.HUMAN_TAKEOVER and conversation_id not in unknown:
-            continue
         conv = payload_of(row)
+        # A conversation the machine finished can still need a person: a message
+        # that arrives after the booking is flagged rather than dropped, because
+        # the customer believes they changed something.
+        if (row.get("state") != state.HUMAN_TAKEOVER
+                and conversation_id not in unknown
+                and not conv.get("needs_person")):
+            continue
         queue.append({
             "id": conversation_id,
             "awb": row.get("awb"),

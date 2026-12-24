@@ -189,7 +189,7 @@ def handle(conv, text, at, store, tms, today):
     conversations stored before it existed show their state timeline instead.
     """
     if conv["state"] in state.FINAL:
-        return conv, []
+        return after_the_end(conv, text, at, store)
 
     if conv["state"] == state.HUMAN_TAKEOVER:
         # A person holds this conversation, so the machine says nothing and
@@ -219,6 +219,40 @@ def handle(conv, text, at, store, tms, today):
     }]
     store.save(conv, at)
     return conv, messages
+
+
+# Outcomes where the machine has already written. A message that arrives after
+# one of them is not a new request: the booking is with the courier, and acting
+# on it would be a second booking. It is not nothing either, because the
+# customer believes they changed something. So it is recorded, and a person is
+# asked to look. A STOP is the exception: silence there is the promise the
+# opt-out made.
+AFTER_WRITE_OUTCOMES = (state.REATTEMPT, state.ADDRESS_UPDATE, state.PREPAID,
+                        state.RTO)
+
+
+def after_the_end(conv, text, at, store):
+    """A message that arrived after the conversation finished.
+
+    The machine says nothing and writes nothing. What it must not do is drop the
+    message: a customer who asks for a different slot after the booking would
+    otherwise be waiting for a courier that was never told, and no one would see
+    it. The turn is recorded and the conversation is flagged for the desk.
+    """
+    conv = dict(conv)
+    if conv.get("outcome") not in AFTER_WRITE_OUTCOMES:
+        return conv, []
+    conv["turns"] = conv.get("turns", []) + [{
+        "at": at, "customer": text, "replies": [], "intent": None, "slots": {},
+        "guard": None,
+        "note": "arrived after the booking, so the machine stayed quiet and a "
+                "person has to see it",
+        "from": conv["state"], "to": conv["state"],
+    }]
+    conv["last_messages"] = [text]
+    conv["needs_person"] = True
+    store.save(conv, at)
+    return conv, []
 
 
 def _handle(conv, text, at, store, tms, today, trace):
