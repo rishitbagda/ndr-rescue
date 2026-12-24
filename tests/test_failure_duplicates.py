@@ -37,12 +37,15 @@ class CountingTms:
 
     def __init__(self):
         self.calls = []
+        self.lookups = 0
         self.lock = threading.Lock()
 
     def request(self, method, path):
         return tms.Result(200, {"data": [NDR]}, 1, True)
 
     def shipment(self, awb):
+        with self.lock:
+            self.lookups += 1
         return tms.Result(200, {"status": "in_transit", "timeline": []}, 1, True)
 
     def serviceable(self, pincode):
@@ -108,6 +111,10 @@ def test_the_same_ndr_event_twice_is_one_conversation(api):
     assert first["conversation_id"] == second["conversation_id"]
     assert len(st.recent(50)) == 1
     assert second["messages"] == first["messages"]
+    # The second event must be answered from where the first got to, not by
+    # starting the conversation again: a restart asks the delivery system for
+    # the shipment a second time and sends the customer a second opening.
+    assert fake.lookups == 1, "the second event re-ran the opening"
 
 
 def test_the_same_message_twice_writes_once(api):
