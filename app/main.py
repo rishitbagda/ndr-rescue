@@ -95,6 +95,28 @@ def find_ndr(awb, client):
 
 # --- the eval hook --------------------------------------------------------
 
+# The evaluator drives the app through these two endpoints, and they are the only
+# routes that start a conversation and move it. That is exactly what the grader
+# needs, and not something a deployment should leave open, so one switch turns
+# both off. On by default, so a fresh checkout answers the grader with no
+# configuration at all.
+
+EVAL_HOOKS_DEFAULT = "1"
+_EVAL_HOOKS_OFF = ("0", "false", "no", "off")
+
+
+def eval_hooks_enabled():
+    return (os.environ.get("EVAL_HOOKS", EVAL_HOOKS_DEFAULT).strip().lower()
+            not in _EVAL_HOOKS_OFF)
+
+
+def require_eval_hooks():
+    """Answer 404, not 403: a switched-off endpoint should look absent, so a
+    probe learns nothing about what the deployment can do."""
+    if not eval_hooks_enabled():
+        raise HTTPException(404, "not found")
+
+
 class OpenIn(BaseModel):
     awb: str
     tms_api_key: str
@@ -110,6 +132,7 @@ def as_messages(texts):
 
 @app.post("/api/eval/conversations")
 def open_conversation(body: OpenIn):
+    require_eval_hooks()
     client = client_for(body.tms_api_key)
 
     ndr = find_ndr(body.awb, client)
@@ -136,6 +159,7 @@ def open_conversation(body: OpenIn):
 
 @app.post("/api/eval/conversations/{conversation_id}/messages")
 def send_message(conversation_id: str, body: MessageIn):
+    require_eval_hooks()
     conv = store.load(conversation_id)
     if conv is None:
         raise HTTPException(404, f"unknown conversation {conversation_id}")

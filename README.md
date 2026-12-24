@@ -101,6 +101,12 @@ The two endpoints the evaluator calls:
     POST /api/eval/conversations          {"awb": "...", "tms_api_key": "..."}
     POST /api/eval/conversations/{id}/messages   {"text": "..."}
 
+Those two are the only routes that can start a conversation or move one, so one
+variable switches them off: set `EVAL_HOOKS=0` and both answer 404 like any
+unknown path, while every page and the desk stay up. It is on by default, so a
+fresh checkout answers the grader with no configuration, and `.env.example`
+carries it with the comment.
+
 And the pages for a person: no JavaScript, and not one of them able to write to
 the delivery system. All read-only except the desk's takeover, which changes the
 conversation and nothing else:
