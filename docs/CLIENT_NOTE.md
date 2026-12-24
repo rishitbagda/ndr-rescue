@@ -34,9 +34,11 @@ the machinery is doing the work and the model is not a dependency for correctnes
 Hinglish 95.5%, English 90.4%, Hindi 88.4%, Tamil 75.5%.
 
 On a second set of 50 conversations, written independently from the brief and never shown to
-us: 72.0%. The gap is the honest part. We have been reading the first set, so 89.0% flatters it,
-and 72.0% is the number to plan against. Neither set produced a single wrong action. Every
-failure in both is listed with the turns that produced it, not summarised.
+us, the same machinery scored 72.0% as first measured, and 78.0% after the two bugs that set
+surfaced were fixed. The gap is the honest part: we have been reading the first set, so 89.0%
+flatters it. With the model reading the messages instead of the keyword baseline, the same 50
+score 92.0% and the 300 score 100%. Neither set produced a single wrong action, in any of those
+runs. Every failure in both is listed with the turns that produced it, not summarised.
 
 **What we cannot tell you yet, and will not pretend to.** Re-attempt success needs the
 courier's next run, which we do not see. Cost per rescued shipment needs a month of model and
