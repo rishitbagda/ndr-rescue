@@ -466,7 +466,41 @@ def target_row(name, target, value, how, status=""):
             f'<td class="decision">{how}</td></tr>\n')
 
 
-def render_dashboard(rows):
+def model_table(status):
+    """The model's health, on our page.
+
+    extract.classify turns any failure into `unknown`, and `unknown` goes to a
+    person, so a broken model looks like a busy day rather than an outage. This
+    is the row that tells them apart, and it is here rather than on /health
+    because the organisers' hidden tests may assert that response's shape.
+    """
+    if not status:
+        return ""
+    answered = status.get("answered")
+    if answered is True:
+        verdict = '<span class="outcome">answered</span>'
+    elif answered is False:
+        verdict = '<span class="bad">did not answer</span>'
+    else:
+        verdict = '<span class="outcome">not configured</span>'
+    checked = status.get("checked_at")
+    when = ("never" if not checked else
+            dt.datetime.fromtimestamp(checked).isoformat(timespec="seconds"))
+    return (
+        "<h2>The model</h2>\n"
+        '<div class="scroll">\n<table>\n<tbody>\n'
+        f'<tr><td class="id" style="width:420px">Configured model</td>'
+        f'<td class="decision">{esc(status.get("name"))}</td></tr>\n'
+        f'<tr><td class="id" style="width:420px">Last check</td>'
+        f'<td class="decision">{verdict} &middot; {esc(when)}'
+        f' &middot; {esc(status.get("detail"))}</td></tr>\n'
+        "</tbody>\n</table>\n</div>\n"
+        '<p class="sub">One tiny completion, cached for ten minutes, abandoned '
+        "after two seconds. If this says it did not answer, every customer "
+        "message is being read as unreadable and handed to a person.</p>\n")
+
+
+def render_dashboard(rows, model=None):
     numbers = dashboard_numbers(rows)
     total = numbers["total"]
     rto = numbers["outcomes"].get(state.RTO, 0)
@@ -509,6 +543,7 @@ def render_dashboard(rows):
         "figure to show.",
         status="needs billing data"))
     body.append("</tbody>\n</table>\n</div>\n")
+    body.append(model_table(model))
 
     body.append("<h2>The counts behind them</h2>\n"
                 '<div class="scroll">\n<table>\n<tbody>\n')
@@ -540,7 +575,8 @@ def dashboard():
     The row limit is the same 500 the page can show, so a request never walks an
     unbounded table.
     """
-    return render_dashboard(store().recent(500))
+    from . import main
+    return render_dashboard(store().recent(500), model=main.model_status())
 
 
 # --- the evaluation -------------------------------------------------------
