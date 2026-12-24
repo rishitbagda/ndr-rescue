@@ -223,8 +223,13 @@ refused connection will still be refused, and waiting only delays the handover.
 
 *Fall over, because one model is one point of failure.* After three failures the
 next model in the same family is tried before the message becomes `unknown`:
-`gemini-3.5-flash`, then `gemini-3.1-flash-lite`, configurable through
-`LLM_FALLBACK_MODELS`. It returns the same JSON contract and every guard still
+`gemini-3.1-flash-lite`, then `gemini-3.5-flash`, configurable through
+`LLM_FALLBACK_MODELS`. The order is by measured latency, not by size: inside a
+rate-limit window `gemini-3.1-flash-lite` answered in 0.47s and
+`gemini-3.5-flash` took 21.6s, which is longer than the client's own 12s timeout,
+so the slow one first would have paid a full timeout on every rate-limited turn
+before reaching the model that works. The dashboard probe walks the same chain in
+the same order, so the row answers the question a message asks. It returns the same JSON contract and every guard still
 runs, because the model never chooses a transition; the worst a different model
 can do is pick a different intent, and `policy` still refuses to act on a wrong
 one. The turn records which model answered, so a fallback is never silent.

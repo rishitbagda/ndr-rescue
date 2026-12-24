@@ -118,7 +118,7 @@ def test_the_fallbacks_are_only_used_inside_one_family(monkeypatch):
     """A model name from another vendor would 404 on every call."""
     monkeypatch.delenv("LLM_FALLBACK_MODELS", raising=False)
     assert extract.model_chain("gemini-3.5-flash-lite") == [
-        "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"]
+        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
     assert extract.model_chain("gpt-4o-mini") == ["gpt-4o-mini"]
 
 
@@ -234,3 +234,23 @@ def test_the_probe_reports_the_fallback_rather_than_the_primary(monkeypatch):
     assert out["answered"] is True
     assert out["name"] == "gemini-3.5-flash"
     assert "fallback" in out["detail"]
+
+
+def test_the_probe_walks_the_same_chain_in_the_same_order(monkeypatch):
+    """The row has to answer the question a message asks: would this be read
+    now, by whichever model gets there first."""
+    monkeypatch.delenv("LLM_FALLBACK_MODELS", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content)["model"])
+        return httpx.Response(429, json={"error": "quota"})
+
+    main = probe_with(monkeypatch, handler)
+    out = main._call_model()
+    assert asked == extract.model_chain()
+    assert asked == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+                     "gemini-3.5-flash"]
+    assert out["answered"] is False
+    assert out["status"] == 429

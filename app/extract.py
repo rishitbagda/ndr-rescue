@@ -135,7 +135,13 @@ RETRY_WAITS = (0.5, 1.5)
 # One model is a single point of failure, and this one fails by handing every
 # customer to a human while the service still answers 200. A second model in the
 # same family costs one call only when the first has already failed.
-DEFAULT_FALLBACKS = "gemini-3.5-flash,gemini-3.1-flash-lite"
+#
+# Order is by measured latency, not by size: while the configured model was
+# inside a rate-limit window, gemini-3.1-flash-lite answered in 0.47s and
+# gemini-3.5-flash took 21.6s, which is longer than the client's own 12s timeout.
+# Putting the slower model first meant every rate-limited turn paid a full
+# timeout on a model that could never finish before the one that works.
+DEFAULT_FALLBACKS = "gemini-3.1-flash-lite,gemini-3.5-flash"
 
 
 def model_chain(model=None):
