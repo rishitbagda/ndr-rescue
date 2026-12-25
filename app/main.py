@@ -588,22 +588,50 @@ def cron_poll(key: str = ""):
     return {"at": now(), **poll_once(server_tms_key())}
 
 
-def poll_once(api_key):
-    """Every open NDR row, one conversation each. Returns what it did.
+POLL_LIMIT_DEFAULT = 5
 
-    One row that fails is recorded and the poll carries on: a single malformed
-    NDR must not stop the other two thousand.
+
+def poll_limit():
+    """How many conversations one poll may start.
+
+    The sandbox holds two thousand open NDRs. A poll with no ceiling would start
+    every one of them on its first run, fill the store, and make every page a
+    wall of conversations nobody asked for. Five a run, once every five minutes,
+    is a trickle a person can watch; raise POLL_LIMIT when the desk is ready.
     """
+    try:
+        return max(0, int(os.environ.get("POLL_LIMIT", POLL_LIMIT_DEFAULT)))
+    except (TypeError, ValueError):
+        return POLL_LIMIT_DEFAULT
+
+
+def poll_once(api_key, limit=None):
+    """A few open NDR rows, one conversation each. Returns what it did.
+
+    AWB-level idempotency: an NDR whose conversation is already in the store is
+    skipped, not restarted. One row that fails is recorded and the poll carries
+    on, because a single malformed NDR must not stop the others.
+    """
+    limit = poll_limit() if limit is None else limit
     client = client_for(api_key)
     started = 0
+    skipped = 0
     failed = []
+    capped = False
     for ndr in client.all_ndr(status="open"):
+        if started >= limit:
+            capped = True
+            break
         conversation_id = ndr.get("ndr_id") or ndr.get("awb")
-        if not conversation_id or store.load(conversation_id) is not None:
+        if not conversation_id:
+            continue
+        if store.load(conversation_id) is not None:
+            skipped += 1
             continue
         try:
             with lock_for(conversation_id):
                 if store.load(conversation_id) is not None:
+                    skipped += 1
                     continue
                 conv, messages = flow.start(ndr, now(), store, client, today())
                 conv["last_messages"] = messages
@@ -611,4 +639,5 @@ def poll_once(api_key):
             started += 1
         except Exception as error:  # noqa: BLE001 - one row must not stop the poll
             failed.append({"id": conversation_id, "error": str(error)})
-    return {"started": started, "failed": failed}
+    return {"started": started, "skipped": skipped, "failed": failed,
+            "limit": limit, "capped": capped}

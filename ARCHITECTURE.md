@@ -80,7 +80,14 @@ use the instance's own `TMS_API_KEY` rather than a caller's, because the deliver
 system does not know ours. Ingestion is off until `TMS_API_KEY` is set on the
 host: until then both routes answer 503 with a sentence naming the variable,
 rather than looking like a quiet day. Both are idempotent, so a webhook that
-fires twice starts one conversation.
+fires twice starts one conversation, and a poll skips an NDR whose conversation
+is already in the store.
+
+A poll starts at most `POLL_LIMIT` conversations, five by default. The sandbox
+holds two thousand open NDRs, and a poll with no ceiling would start every one of
+them on its first run: the store would fill, and every page would become a wall
+of conversations nobody asked for. Five a run, every five minutes, is a trickle a
+person can watch.
 
 ### The clock
 

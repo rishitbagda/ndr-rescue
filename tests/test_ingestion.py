@@ -143,6 +143,35 @@ def test_the_poll_starts_one_conversation_per_open_ndr(wired):
     assert second["failed"] == []
 
 
+def test_one_poll_starts_at_most_five_and_the_next_continues(wired, monkeypatch):
+    """The sandbox holds two thousand open NDRs. A poll with no ceiling would
+    start every one of them on its first run."""
+    api, store, fake = wired
+    monkeypatch.setattr(fake, "all_ndr",
+                        lambda status="open": [ndr(f"DLV-{n:03d}") for n in range(12)])
+
+    first = api.post("/cron/poll", params={"key": DESK}).json()
+    assert first["started"] == 5, "five a run, not two thousand"
+    assert first["limit"] == 5 and first["capped"] is True
+
+    second = api.post("/cron/poll", params={"key": DESK}).json()
+    assert second["started"] == 5, "the next run carries on where the last stopped"
+    assert second["skipped"] == 5, "and does not restart the five it already has"
+
+    third = api.post("/cron/poll", params={"key": DESK}).json()
+    assert third["started"] == 2
+    assert third["capped"] is False
+
+
+def test_the_cap_is_configuration(wired, monkeypatch):
+    api, store, fake = wired
+    monkeypatch.setenv("POLL_LIMIT", "1")
+    monkeypatch.setattr(fake, "all_ndr",
+                        lambda status="open": [ndr(f"DLV-{n:03d}") for n in range(3)])
+    body = api.post("/cron/poll", params={"key": DESK}).json()
+    assert body["started"] == 1 and body["limit"] == 1
+
+
 def test_the_poll_needs_the_desk_key(wired):
     api, store, fake = wired
     assert api.post("/cron/poll").status_code == 404
