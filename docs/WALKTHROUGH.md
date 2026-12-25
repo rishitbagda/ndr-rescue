@@ -231,6 +231,10 @@ model reads, the policy decides, the client writes.
   ping, so the page is usually already awake.
 - Have the terminal block ready with the AWB and the key already in it, so nothing is typed live.
 - Have a second AWB ready in case the first conversation is already in the store.
+- A dozen back-to-back starts spend the sandbox's whole minute: it allows thirty requests a minute and
+  a start costs two, so the last one waits about half a minute. That is the client's rate limit, not
+  the agent thinking. The organisers' tests each bring their own key, so this only bites a single run
+  that starts many conversations at once.
 - A restart between the two calls no longer breaks the thread: the TMS key is stored with the
   conversation, so a reply that lands in a new process still has it. If a message call ever
   answers 400 "tms_api_key is required", the conversation was started by a build older than this
