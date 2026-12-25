@@ -43,8 +43,12 @@ pincode, and we check the pincode is serviceable. We do not let a customer
 redirect a parcel to a different city, because that is an address change, not a
 correction, and it changes the freight.
 
-**No analytics dashboard.** The desk needs to take over a conversation, not to
-read a chart. The timeline is in the TMS and the conversation is in our store.
+**No analytics product.** There is a dashboard, because the brief asks for the
+four metrics and the desk needs them: contacted, resolved, rescued % and time to
+resolve, with cost per rescue beside them, and a page of the pilot's events by
+reason code, brand and city. What there is not is cohort charts, funnels,
+retention or an export beyond the one CSV. The timeline is in the TMS and the
+conversation is in our store.
 
 ## How we will know it worked
 
@@ -56,7 +60,9 @@ cases, with the failure list attached.
 
 ## The one number to argue about
 
-Cost per rescued shipment, divided by verified rescues. A scheduled re-attempt
-is not a rescue until the next attempt actually succeeds, and the sandbox
-cannot show a subsequent delivery. So the honest label for the pilot figure is
-cost per confirmed intervention, and I will say so rather than dress it up.
+Cost per rescued shipment. A scheduled re-attempt is not a rescue until the next
+attempt actually succeeds, and the sandbox cannot show a subsequent delivery, so
+the dashboard's figure is a model: measured model spend divided by the share of
+conversations whose label asks for a rescue, with hosting as the width of the
+range. The honest label for the pilot figure is cost per confirmed intervention,
+and the page says modelled rather than measured for exactly that reason.

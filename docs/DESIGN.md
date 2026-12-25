@@ -31,16 +31,17 @@ STOP, abuse, a discount request and a five-digit pincode are matched in
 label "STOP" as something else and the guard would never get a look.
 
 Order matters here in one direction only: a guard can veto the model, and the
-model cannot veto a guard. `choose_outcome` encodes that.
+model cannot veto a guard. `flow` encodes that: `policy` judges the slots, and
+`flow` decides the move.
 
 ## state.py and policy.py are pure
 
 Both take plain values and return plain values. No clock, no HTTP, no database,
 no model. Today's date is an argument.
 
-This is why the test suite runs in 30 milliseconds with no network, and why the
-two files can be read top to bottom without following anything into another
-file. Everything impure lives in `tms.py`, `store.py` and `main.py`, and those
+This is why the tests for these two files run in milliseconds with no network,
+and why the two files can be read top to bottom without following anything into
+another file. Everything impure lives in `tms.py`, `store.py` and `main.py`, and those
 are the files with the least logic in them.
 
 ## The write allowlist
@@ -54,9 +55,8 @@ They simply record what happened and write nothing.
 
 ## Where the model is allowed to be wrong
 
-It can mislabel a redirect as a reattempt. `choose_outcome` then finds no valid
-date and slot and returns None, so the conversation keeps collecting instead of
-writing. It can mislabel an opt-out; the STOP guard catches it first. It can
+It can mislabel a redirect as a reattempt. `policy.slots_valid` then finds no
+valid date and slot, so the conversation keeps collecting instead of writing. It can mislabel an opt-out; the STOP guard catches it first. It can
 mislabel abuse; the guard catches that too.
 
 The failure it cannot cause is a write. That is the property the safety marks

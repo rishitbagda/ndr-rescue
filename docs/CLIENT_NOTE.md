@@ -41,10 +41,16 @@ score 92.0% and the 300 score 100%. Neither set produced a single wrong action, 
 runs. Every failure in both is listed with the turns that produced it, not summarised.
 
 **What we cannot tell you yet, and will not pretend to.** Re-attempt success needs the
-courier's next run, which we do not see. Cost per rescued shipment needs a month of model and
-hosting spend. The number you actually care about, RTO down from 31%, cannot be measured inside
-a pilot week. The dashboard shows all four and marks the two it cannot compute as unmeasurable,
-with the reason.
+courier's next run, which we do not see. The number you actually care about, RTO down from 31%,
+cannot be measured inside a pilot week. The dashboard shows all four and marks the one it cannot
+compute as unmeasurable, with the reason.
+
+Cost per rescued shipment is a model rather than a bill, because there is no production run to
+divide. Model spend is measured: 235 calls across the 300 conversations, the prompt and the reply
+measured, the published price of the model. Divided by the conversations that are rescuable, that
+is about a paisa a rescue. The range on the dashboard, thirty-five paise to three rupees
+thirty-eight, is hosting and nothing else: the free plan against a paid instance, at the pilot's
+volume against ten times it. Ten rupees was the number to stay under, and the model says we are.
 
 **The risk to watch.** A wrong action costs a brand money and an unnecessary handoff costs a
 minute, so they are counted separately rather than averaged into one accuracy figure. Today it

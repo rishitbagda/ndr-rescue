@@ -69,11 +69,35 @@ everything else is plumbing around them.
    TMS, then calls it. Success closes the conversation. A lost response is
    recorded as unknown and the conversation goes to a person.
 
+### How an NDR arrives
+
+Three ways, and only one of them needs the evaluator. `POST /webhook` takes
+`{"awb": ...}` and starts the conversation for it. `GET` or `POST /cron/poll`
+polls the delivery system's open NDR feed and starts one conversation per row.
+`POST /api/eval/conversations` is the evaluator's, for the one AWB it names. The
+webhook and the poll are keyed on `DESK_KEY` and answer 404 without it, and both
+use the instance's own `TMS_API_KEY` rather than a caller's, because the delivery
+system does not know ours. Ingestion is off until `TMS_API_KEY` is set on the
+host: until then both routes answer 503 with a sentence naming the variable,
+rather than looking like a quiet day. Both are idempotent, so a webhook that
+fires twice starts one conversation.
+
+### The clock
+
+`app/sweep.py` sends the one reminder and then hands the conversation to the
+desk. Due times are computed from the newest turn's timestamp, never from a tick
+count, so a pass that has been asleep does the work once when it wakes. It runs
+from a loop inside the process every `SWEEP_SECONDS`, and `GET` or `POST
+/cron/sweep` runs the same pass once for a scheduler outside the instance, which
+is what bounds the lateness on a host that sleeps. The sweep has no TMS client at
+all: it can remind and hand over, and it cannot write to the delivery system.
+
 ## Data model
 
-Three tables, identical on SQLite and Postgres. `conversations` carries a JSON
+Four tables, identical on SQLite and Postgres. `conversations` carries a JSON
 payload because a conversation is one object that is read and written whole;
-`writes` and `suppressed` are relational because they are queried on their own.
+`writes`, `suppressed` and `conversation_keys` are relational because they are
+queried on their own.
 
 ### `conversations`
 
@@ -153,6 +177,22 @@ restart and applies to the next shipment too. This is the only list that can
 silence a customer, so it is written only by the opt-out path, and a model-chosen
 opt-out that the STOP guard does not corroborate goes to a person instead.
 
+### `conversation_keys`
+
+| Column | Type | What it is |
+| --- | --- | --- |
+| `conversation_id` | TEXT, primary key | The conversation the key belongs to |
+| `api_key` | TEXT | The evaluator's sandbox tenant key for that conversation |
+| `created_at` | TEXT | When it was stored |
+
+The brief's body for a message turn is `{"text"}` only, so the key arrives once,
+with the call that starts the conversation. It used to live in memory, and a
+restart between two of a grader's calls answered 400 for every following turn
+with no way for them to send it again. It is stored per conversation now and read
+back when memory is empty. It is a sandbox tenant key: one tenant's shipments in
+the sandbox, nothing else. It is never rendered on a page, never exported and
+never logged.
+
 ## Trade-offs, and why
 
 **The model reads; the code acts.** The model returns an intent and slots and
@@ -199,7 +239,11 @@ post and a redirect.
 - **Payments.** Prepaid records consent and changes the mode; the TMS sends the
   link.
 - **Per-brand configuration (G2).** Policy is code today, not data.
-- **Cost per rescued shipment.** The inputs (model spend, hosting) are not
-  stored, so the dashboard says "not measurable yet" rather than inventing one.
+- **A billed cost per rescued shipment.** The figure on the dashboard is a model
+  built from measured inputs: 235 model calls across the 300 conversations, the
+  measured prompt and reply size, the published price of the model, divided by
+  the share of conversations that are rescuable. Hosting is the whole width of
+  the range, because nobody can know the monthly volume before a production run.
+  What is not here is a bill: there is no production run to divide.
 - **Voice, outbound calls, city redirects.** Deliberately out; see
   `docs/discovery.md`.

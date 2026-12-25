@@ -106,10 +106,13 @@ Open `/writes`.
 > ends up with the same parcel twice in his run. The write is recorded as unknown, it goes to a
 > person, and the key is kept, so if they retry, the courier's own deduplication catches it.
 
-> I cannot create that failure live without breaking your sandbox, so it is one of seven tests
-> instead: the same event twice and concurrently, a write whose response never arrives, a
+> I cannot create that failure live without breaking your sandbox, so it is one of thirteen
+> tests instead: the same event twice and concurrently, a write whose response never arrives, a
 > restart between the write and the reply, a malformed model reply, STOP followed by another
-> message, a takeover arriving mid-turn, and two customers interleaved.
+> message, a takeover arriving mid-turn, two customers interleaved, a change of mind after the
+> booking, a message that arrives after the conversation ended, a provider outage, a timeout
+> before the write, two slots at once, and an illegal state move that hands off instead of
+> raising.
 
 Open `/queue`.
 
@@ -145,10 +148,18 @@ Tamil:
 > the baseline matched stems that the inflected form does not contain. The fix is the model,
 > not a longer word list, and I did not add words to flatter the number.
 
-The two rows that say "not measurable yet":
+The row that says "not measurable yet":
 
-> Re-attempt success needs the courier's next run, and cost per rescue needs a month of model
-> and hosting spend. I could have put a number there. Both would have been invented.
+> Re-attempt success needs the courier's next run, which we do not see. I could have put a number
+> there. It would have been invented.
+
+Cost per rescue is a model rather than a bill, and the page says which is which:
+
+> Model spend is measured: 235 calls across the 300 conversations, the prompt and the reply
+> measured, the published price. Divided by the conversations that are rescuable, that is about a
+> paisa a rescue. The range, thirty-five paise to three rupees thirty-eight, is hosting and
+> nothing else: the free plan against a paid instance, at the pilot's volume against ten times it.
+> That is the honest width, and it is one assumption wide.
 
 ## 17:00 - 20:00 What I would do next, then questions
 
@@ -198,9 +209,13 @@ be a few percent. What is structural is the other half: no model output reaches 
 a guard and a validation deciding it should.
 
 **How is customer data protected?**
-Two layers. Phone numbers and emails are masked before any text reaches a model, and address
-turns never reach the model at all, they are parsed locally. On the pages, everything is masked
-by default; full records need the desk key, and the key is not in the repo.
+Three layers. Phone numbers and emails are masked before any text reaches a model. An address
+turn never reaches a model at all: while an address is expected, the message is parsed locally,
+and a message with no house number in it gets a question rather than being passed on. On the
+pages everything is masked by default - a phone number keeps its last two digits, address fields
+inside a stored body are replaced, a shipment id keeps its last four characters - and the full
+record needs the desk key. That key is a demo key for a deployment that holds only synthetic
+pilot data, which is why it is in the README instead of a secret.
 
 **What would you change for two thousand brands?**
 Policy per brand as configuration, a cost meter per conversation, and a soak test against the
@@ -212,12 +227,14 @@ model reads, the policy decides, the client writes.
 ## Before you start
 
 - Open the live URL once, five minutes early. The free instance sleeps, and the first request
-  takes about fifty seconds to wake.
+  can take twenty seconds or more to wake. The scheduled sweep call doubles as the keep-warm
+  ping, so the page is usually already awake.
 - Have the terminal block ready with the AWB and the key already in it, so nothing is typed live.
 - Have a second AWB ready in case the first conversation is already in the store.
-- If the reply call answers 400 "tms_api_key is required", the instance restarted between the
-  two calls. Re-send the opening call for the same AWB; it returns the same conversation rather
-  than starting a new one, and the reply call works again. Note what it returns: the last thing
-  the machine said, not a new opening. Do not read that response aloud.
+- A restart between the two calls no longer breaks the thread: the TMS key is stored with the
+  conversation, so a reply that lands in a new process still has it. If a message call ever
+  answers 400 "tms_api_key is required", the conversation was started by a build older than this
+  one; re-send the opening call for the same AWB, which returns the same conversation rather than
+  starting a new one.
 - Record a backup run of the whole thing the day before. If the network dies, play it and talk
   over it.

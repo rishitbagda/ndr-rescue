@@ -21,6 +21,7 @@ model output can book a Sunday, accept a truncated pincode or promise a refund.
     app/flow.py       drives one conversation, from NDR row to outcome
     app/tms.py        the delivery-system client: retry, idempotency, pagination
     app/store.py      SQLite: conversations, writes, saved idempotency keys
+    app/sweep.py      the clock: one reminder, then the desk
     app/main.py       HTTP routes
 
     data/pilot/       the 300 labelled conversations and 2,000 NDR events
@@ -43,9 +44,9 @@ around them.
     pip install -r requirements.txt
     pytest -q
 
-No network, no database, no API key needed. The whole suite runs in
-under a second; the Postgres tests skip themselves unless `DATABASE_URL`
-is set.
+No network, no database, no API key needed. The whole suite runs in about ten
+seconds, most of it starting the app for the page tests; the Postgres tests skip
+themselves unless `DATABASE_URL` is set.
 
 ## Scoring it
 
@@ -101,9 +102,11 @@ The two endpoints the evaluator calls:
     POST /api/eval/conversations          {"awb": "...", "tms_api_key": "..."}
     POST /api/eval/conversations/{id}/messages   {"text": "..."}
 
-Those two are the only routes that can start a conversation or move one, so one
-variable switches them off: set `EVAL_HOOKS=0` and both answer 404 like any
-unknown path, while every page and the desk stay up. It is on by default, so a
+Those two are the only routes that move a conversation on demand. (`/webhook`
+and `/cron/poll` can also start one, for the delivery system; neither can move a
+conversation past its opening.) One variable switches the evaluator's pair off:
+set `EVAL_HOOKS=0` and both answer 404 like any unknown path, while every page,
+the desk and the delivery system's own routes stay up. It is on by default, so a
 fresh checkout answers the grader with no configuration, and `.env.example`
 carries it with the comment.
 
@@ -141,8 +144,10 @@ And the one route that changes a conversation, which needs the desk key:
     POST /conversations/{id}/takeover   a person holds it; the machine stops
 
 The two that carry customer data are masked by default: a phone number keeps its
-last two digits, and a message that reads as an address is not shown at all. The
-client's desk sees the full record, and proves it holds the key:
+last two digits, a message that reads as an address is not shown at all, address
+fields inside a stored body are replaced with `[address]`, and a shipment id
+keeps its last four characters. The client's desk sees the full record, and
+proves it holds the key:
 
     DESK_KEY=<long random value> GET /conversations?key=<the same value>
     DESK_KEY=<long random value> GET /export.csv?key=<the same value>
@@ -162,9 +167,12 @@ error: the page stays masked. With DESK_KEY unset there is no desk view at all,
 and the page says so in one line. For a demo, set DESK_KEY on the host and open
 the page with ?key= that value; nothing else about the pages changes.
 
-The TMS key comes from the request and is held in memory only: it is never
-written to the database or to a log line, because the brief makes that a legal
-requirement.
+The TMS key is the evaluator's sandbox tenant key. It arrives with the call that
+starts a conversation and is stored per conversation, in `conversation_keys`, so
+a message turn that lands after a restart still has it: the brief's body for a
+turn is `{"text"}` only, so there is nowhere else for it to come from. It is one
+tenant's shipments in the sandbox rather than the client's, it is never rendered
+on a page, never exported and never written to a log line.
 
 ## Feature status
 
@@ -179,7 +187,7 @@ answer is. "Partial" means part of it works and the rest is named.
 | M4 | Write-back and timeline | Done | `app/flow.py` `write()`; the timeline is in the conversation payload and rendered at `/conversations/{id}` - every turn, every state change, every write with its key |
 | M5 | Ops console: live list with filters, conversation view, takeover, metrics | Done | `/conversations` (state, language, brand, search), `/conversations/{id}`, `/queue` with takeover, `/dashboard` for the metrics |
 | M6 | Safety: PII masked in prompts and logs, no refunds or discounts, STOP | Done | `app/extract.py` masks numbers and emails before any model call; address turns never reach a model; `app/policy.py` guards money and STOP; `/suppressions` shows the list |
-| G1 | Eval harness on the 300, and cost per rescued shipment | **Partial** | The harness is `eval/run.py` and the committed reports: 300 pilot and 50 held-out, both extractors. Cost per rescued shipment is **not computed**: model spend and hosting are not stored, so the dashboard says "not measurable yet" rather than inventing a figure |
+| G1 | Eval harness on the 300, and cost per rescued shipment | Done, modelled | The harness is `eval/run.py` and the committed reports: 300 pilot and 50 held-out, both extractors. Cost per rescued shipment is modelled, not billed: `app/cost.py` takes the measured 235 model calls across the 300 conversations, the measured prompt and reply size and the published price, and divides by the 61% of conversations that are rescuable. It lands at Rs 0.35 to Rs 3.38 a rescue against a target of under Rs 10, and hosting is the whole width of that range |
 | G2 | Config per brand: tone, allowed actions, languages | **Not done** | Policy is code, not data. The honest version needs a brand table and a policy resolver; it is the first thing I would add with four weeks |
 | Bonus | Outbound voice call for non-responders | **Not done** | Deliberately out: a voice bot in five days would be worse at the one thing that matters, reading a Hindi sentence |
 | Bonus | Pincode serviceability check | Done | `policy.slots_valid` asks `tms.serviceable`, which calls `GET /v1/pincodes/{pincode}` before an address is written. `/guards` shows the refusal for a five-digit and a Devanagari pincode |

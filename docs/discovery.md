@@ -41,13 +41,15 @@ The brief's own targets:
 +---------------------------+--------------+----------------------+
 | Median time to resolve    | a phone queue | under 2 hours       |
 +---------------------------+--------------+----------------------+
-| Cost per rescued shipment | not measured | under ₹10            |
+| Cost per rescued shipment | ₹0.35 to ₹3.38, modelled | under ₹10 |
 +---------------------------+--------------+----------------------+
 
-Two of the four cannot be measured inside a pilot week: re-attempt success needs
-the courier's next run, cost per rescue a month of spend. The build says so, and
-measures the rest. The number to watch is not accuracy but the ratio of **wrong
-actions** to **handoffs**.
+One of the four cannot be measured inside a pilot week: re-attempt success needs
+the courier's next run. Cost per rescue is modelled rather than billed, because
+there is no production run to divide: measured model spend over the share of
+conversations that are rescuable, with hosting as the width of the range. The
+build says which of its numbers are measured and which are modelled. The number
+to watch is not accuracy but the ratio of **wrong actions** to **handoffs**.
 
 ## Scope
 

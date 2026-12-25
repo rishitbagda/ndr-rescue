@@ -154,7 +154,7 @@ against the repository, not a story.
 
 **The brief's deliverables, in the order they were asked for.** `docs/discovery.md`
 (a note for Ritu, 712 words, two pages in every renderer I could test),
-`ARCHITECTURE.md` (the diagram, the three tables field by field, five trade-offs
+`ARCHITECTURE.md` (the diagram, the tables field by field, five trade-offs
 with their costs), the README's test logins and feature status and AI-usage
 sections, filters on `/conversations`, and an `EVAL_HOOKS` switch that takes the
 two evaluator endpoints away on a deployment that should not be drivable.
