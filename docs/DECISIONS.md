@@ -42,7 +42,7 @@ have it. That is the correct trade.
 
 ## 4. The key is saved before the call
 
-**Chosen:** write the pending row to SQLite, then call.
+**Chosen:** write the pending row to the store, then call.
 
 **Rejected:** call, then record the result.
 
@@ -92,15 +92,26 @@ inconsistent across 2,000 conversations, and it makes the messages impossible to
 review before they ship. The model decides *what* to say; a human already
 decided *how*.
 
-## 9. SQLite, not a managed database
+## 9. A store behind one interface, not a database product
 
-**Chosen:** one file, standard library only.
+**Chosen:** one interface, two backends. `store.py` is SQLite and `pg.py` is
+Postgres, both returning the same row shapes, and `DATABASE_URL` selects between
+them.
 
-**Rejected:** Postgres.
+**Rejected:** binding the code to whichever database the deployment happened to
+use.
 
 **Why:** the state we need to survive a restart is the conversation and the
-idempotency key. A single-process service with a file gets that for free, and
-the reviewer can run it without provisioning anything.
+idempotency key, and nothing above the store should care where it is kept. The
+pilot ran on SQLite: one file, standard library only, no provisioning, and the
+reviewer could run the whole thing on a laptop.
+
+**What changed, and what did not:** the deploy moved to Postgres, because the
+free plan has no disk and a redeploy would otherwise lose the conversation table
+mid-pilot. That was a deployment fact, not a design change: the same three
+tables, the same row shapes, and no line above `DATABASE_URL` moved. SQLite is
+still what the tests and a fresh checkout use, which is why the suite runs
+offline and instantly.
 
 ## 10. Five outcomes may write, four may not
 
