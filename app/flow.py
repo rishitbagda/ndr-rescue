@@ -210,7 +210,15 @@ def handle(conv, text, at, store, tms, today):
     before = conv["state"]
     trace = {"intent": None, "slots": {}, "guard": None, "note": "",
              "model": None, "model_error": None}
-    conv, messages = _handle(conv, text, at, store, tms, today, trace)
+    try:
+        conv, messages = _handle(conv, text, at, store, tms, today, trace)
+    except state.IllegalTransition as error:
+        # A move the state machine does not allow is a bug, but the customer is
+        # still on the other end of the thread. The conversation goes to a
+        # person, with the illegal move recorded, instead of the request dying.
+        trace["note"] = f"an illegal move ({error}) became a hand-off"
+        conv = to_person(conv, at, store)
+        messages = [reply.render("unsure", conv["language"])]
 
     conv["turns"] = conv.get("turns", []) + [{
         "at": at, "customer": text, "replies": messages,
@@ -300,7 +308,12 @@ def _handle(conv, text, at, store, tms, today, trace):
             trace["note"] = "rejected the read-back, so it asks again"
             conv["awaiting_confirm"] = False
             conv["slots"] = {}
-            conv = state.advance(conv, "reask", at, text=text)
+            # CONFIRM and AWAITING_REPLY both allow "reask". CLASSIFY does not,
+            # and this branch is reachable from it: the read-back for a return
+            # is asked from CLASSIFY, and the next message arrives there. The
+            # legal move out of CLASSIFY that asks again is "ask".
+            event = "ask" if conv["state"] == state.CLASSIFY else "reask"
+            conv = state.advance(conv, event, at, text=text)
             conv["asked"] = "ask_date"
             store.save(conv, at)
             return conv, [reply.render("ask_date", conv["language"])]
@@ -496,15 +509,16 @@ def remind(conv, at, store):
     One, not two: the desk hand-off can return a conversation to AWAITING_REPLY,
     and without this flag that path is a legal second reminder.
     """
-    if conv["state"] != state.AWAITING_REPLY or conv.get("reminded"):
+    if conv["state"] not in (state.AWAITING_REPLY, state.CONFIRM) or conv.get("reminded"):
         return conv, []
+    was = conv["state"]
     conv = state.advance(conv, "reminder_due", at)
     conv["reminded"] = True
     text = reply.render("reminder", conv["language"], brand=conv.get("brand") or "your")
     conv["turns"] = conv.get("turns", []) + [{
         "at": at, "customer": None, "replies": [text], "intent": None,
         "slots": {}, "guard": None, "note": "the reminder, sent once",
-        "from": state.AWAITING_REPLY, "to": conv["state"]}]
+        "from": was, "to": conv["state"]}]
     store.save(conv, at)
     return conv, [text]
 
@@ -514,6 +528,10 @@ def expire(conv, at, store):
     if conv["state"] != state.REMINDER_SENT:
         return conv, []
     conv = state.advance(conv, "no_reply", at)
+    # The outcome says the customer never answered; needs_person is what puts it
+    # on the desk's queue. Silence is never a confirmation, and it is never
+    # something the machine closes on its own.
+    conv["needs_person"] = True
     conv["turns"] = conv.get("turns", []) + [{
         "at": at, "customer": None, "replies": [], "intent": None, "slots": {},
         "guard": None, "note": "no reply, so the desk has it",
@@ -523,6 +541,23 @@ def expire(conv, at, store):
 
 
 # --- ending ---------------------------------------------------------------
+
+def to_person(conv, at, store):
+    """Hand the conversation to the desk, whatever state it is in.
+
+    "handoff" is a legal move from every active state; the direct assignment is
+    the last resort so that a state nobody thought of still ends with a person
+    holding the thread rather than an exception on the way to the customer.
+    """
+    conv = dict(conv)
+    try:
+        conv = state.advance(conv, "handoff", at, why="an illegal move became a hand-off")
+    except state.IllegalTransition:
+        conv["state"] = state.HUMAN_TAKEOVER
+    conv["needs_person"] = True
+    store.save(conv, at)
+    return conv
+
 
 def finish(conv, outcome, at, store, tms):
     """An outcome with no TMS write, or one that has one."""

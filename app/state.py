@@ -101,6 +101,9 @@ TRANSITIONS = {
     CONFIRM: {
         "confirmed": WRITE_PENDING,
         "reask": AWAITING_REPLY,
+        # A read-back nobody answered is the same silence as an opening nobody
+        # answered: one reminder, then the desk.
+        "reminder_due": REMINDER_SENT,
         "write": WRITE_PENDING,
         "handoff": HUMAN_TAKEOVER,
     },
