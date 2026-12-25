@@ -514,7 +514,9 @@ def remind(conv, at, store):
     was = conv["state"]
     conv = state.advance(conv, "reminder_due", at)
     conv["reminded"] = True
-    text = reply.render("reminder", conv["language"], brand=conv.get("brand") or "your")
+    brand = (conv.get("brand") or "").strip()
+    text = reply.render("reminder" if brand else "reminder_nobrand",
+                        conv["language"], brand=brand)
     conv["turns"] = conv.get("turns", []) + [{
         "at": at, "customer": None, "replies": [text], "intent": None,
         "slots": {}, "guard": None, "note": "the reminder, sent once",

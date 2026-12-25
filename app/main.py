@@ -9,6 +9,8 @@ and a second call for the same AWB is answered rather than refused, because the
 tests re-run.
 """
 
+import asyncio
+import contextlib
 import datetime as dt
 import json
 import os
@@ -20,7 +22,7 @@ from fastapi import Cookie, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import extras, flow, policy, state, store as store_module, tms as tms_module
+from . import extras, flow, policy, state, store as store_module, sweep as sweep_module, tms as tms_module
 
 # Before anything below reads os.environ: the README tells you to copy
 # .env.example to .env and fill it in, so .env has to actually be read. Nothing
@@ -28,7 +30,36 @@ from . import extras, flow, policy, state, store as store_module, tms as tms_mod
 # deployment behaves exactly as before.
 load_dotenv()
 
-app = FastAPI(title="NDR rescue")
+async def _sweep_forever(seconds):
+    """The clock, in the one process this service runs.
+
+    A free instance stops when nobody is asking, so this loop stops with it.
+    That is why the sweep is due-time based: when the instance wakes, the first
+    pass does the work that came due while it slept, once.
+    """
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            await asyncio.to_thread(sweep_module.sweep, store)
+        except Exception:  # noqa: BLE001 - a failed pass is retried on the next one
+            continue
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    task = None
+    if sweep_module.sweep_seconds() > 0:
+        task = asyncio.create_task(_sweep_forever(sweep_module.sweep_seconds()))
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+app = FastAPI(title="NDR rescue", lifespan=lifespan)
 app.include_router(extras.router)
 
 DB_PATH = os.environ.get("DB_PATH", "rescue.db")
@@ -323,6 +354,22 @@ def health():
     except Exception:
         return {"ok": False, "db": "unreachable", "store": store.backend}
     return {"ok": True, "db": "ok", "store": store.backend}
+
+
+@app.get("/cron/sweep")
+@app.post("/cron/sweep")
+def cron_sweep(key: str = ""):
+    """One sweep, for a scheduler outside the instance.
+
+    The in-process loop stops when a free instance sleeps, so this is what bounds
+    the lateness: a free scheduler calls it every five minutes, which also keeps
+    the service warm. Keyed on DESK_KEY, constant time, and answered 404 without
+    it, the same way an unknown path is answered: nothing confirms that the route
+    exists. Idempotent, because it runs 288 times a day.
+    """
+    if not extras.desk_unlocked(key):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return sweep_module.sweep(store)
 
 
 # --- the page a human opens -----------------------------------------------

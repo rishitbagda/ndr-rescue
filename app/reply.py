@@ -150,6 +150,15 @@ TEXT = {
         "hi": "आपके {brand} ऑर्डर के बारे में एक जाँच। अभी भी डिलीवरी चाहिए?",
         "ta": "உங்கள் {brand} ஆர்டர் பற்றி ஒரு நினைவூட்டல். இப்போதும் டெலிவரி வேண்டுமா?",
     },
+    # The same reminder when the NDR row carries no brand. "Aapke your order"
+    # is what the placeholder produced with an English fallback in a Hindi
+    # sentence, which is a customer-visible bug and not a translation choice.
+    "reminder_nobrand": {
+        "en": "Just checking in about your order. Do you still want it delivered?",
+        "hinglish": "Aapke order ke baare mein ek check. Abhi bhi delivery chahiye?",
+        "hi": "आपके ऑर्डर के बारे में एक जाँच। अभी भी डिलीवरी चाहिए?",
+        "ta": "உங்கள் ஆர்டர் பற்றி ஒரு நினைவூட்டல். இப்போதும் டெலிவரி வேண்டுமா?",
+    },
     "clarify": {
         "en": "Sorry, I did not follow that. Is this about your delivery? I can book another attempt or return the order.",
         "hinglish": "Maaf kijiye, samajh nahi aaya. Yeh aapki delivery ke baare mein hai? Main dobara delivery book kar sakta hoon ya order wapas kar sakta hoon.",

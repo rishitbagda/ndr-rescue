@@ -15,6 +15,14 @@ services:
         value: https://d2fx6o52qv8n2b.cloudfront.net
       - key: DB_PATH
         value: /tmp/rescue.db
+      # The clock, in the one process: how often the in-process sweep runs. The
+      # code default is 60 seconds; named here so a blueprint deploy carries it.
+      # A free instance sleeps, which stops the loop, so /cron/sweep exists for a
+      # scheduler outside the instance (DESK_KEY in the query). The reminder and
+      # hand-off delays are REMINDER_DELAY_SECONDS and HANDOFF_DELAY_SECONDS,
+      # defaulted in app/sweep.py to 900 and 7200.
+      - key: SWEEP_SECONDS
+        value: "60"
       # Gemini through its OpenAI-compatible endpoint: free tier.
       #
       # Not gemini-helium, which this file used to name. On 2026-12-24 every
