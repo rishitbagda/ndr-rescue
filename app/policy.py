@@ -213,6 +213,39 @@ _ADDRESS_CUE = (
 )
 
 
+_HOUSE_CUE = ("flat", "house", "plot", "door", "villa", "apartment", "apt",
+              "h.no", "no.", "मकान", "फ्लैट", "வீட்டு", "மனை")
+
+# A refusal, judged without a model. This exists for one place: an address turn
+# is never sent to a model, so a customer who answers the address question with
+# "I don't want it" has to be read here or the machine asks them for a house
+# number they will never give. Tamil is deliberately absent: the same word is
+# both "I don't want the parcel" and "don't message me", and guessing wrong
+# either silences a customer for good or books a return they did not ask for.
+_REFUSAL = ("never ordered", "not ordered", "didn't order", "did not order",
+            "don't want", "do not want", "cancel", "return", "send it back",
+            "nahi chahiye", "nahin chahiye", "wapas", "वापस", "नहीं चाहिए",
+            "मत भेजो")
+
+
+def has_house_number(text):
+    """A house number, judged without a model: a digit, or a word that names one.
+
+    A message that is only a landmark is not an address yet, and the difference
+    matters: the address that reaches the delivery system needs all three parts.
+    """
+    if any(ch.isdigit() for ch in text):
+        return True
+    low = text.lower()
+    return any(cue in low for cue in _HOUSE_CUE)
+
+
+def is_refusal(text):
+    """A refusal or a return, in the words customers actually use."""
+    low = text.lower()
+    return any(phrase in low for phrase in _REFUSAL)
+
+
 def looks_like_address(text):
     """True when a message is plausibly an address, judged without a model.
 

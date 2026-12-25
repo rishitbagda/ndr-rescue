@@ -318,20 +318,40 @@ def _handle(conv, text, at, store, tms, today, trace):
             store.save(conv, at)
             return conv, [reply.render("ask_date", conv["language"])]
 
-    # An address turn is read here, never by the model. Legal, not preferential.
-    # The reason code tells us an address is expected; the text has to look like
-    # one before we stop sending it anywhere, because the customer may have
-    # changed their mind instead.
+    # An address turn is read here, never by the model. Legal, not preferential:
+    # the brief says no customer address may reach a third-party model, so this
+    # is not a test of whether the text looks like one. "12 MG Road Bengaluru"
+    # has no cue word and no six-digit run, and it used to go to the model as a
+    # slot. While an address is expected, nothing in this turn is sent anywhere:
+    # a refusal is read here, an address is parsed here, and a message with no
+    # house number in it gets a question rather than a guess.
     address_expected = (
         conv.get("intent") == state.ADDRESS_UPDATE
         or conv.get("reason_code") == "ADDRESS_ISSUE"
     )
-    if address_expected and policy.looks_like_address(text):
+    if address_expected:
+        if policy.is_refusal(text):
+            trace["intent"] = state.RTO
+            trace["note"] = ("a refusal inside an address turn, read here, never sent "
+                             "to the model")
+            conv["intent"] = state.RTO
+            conv["awaiting_confirm"] = True
+            conv = state.advance(conv, "ask", at, why="confirm the return")
+            store.save(conv, at)
+            return conv, [reply.render("confirm_rto", conv["language"])]
+
         parsed = policy.parse_address(text)
         trace["intent"] = "address_update"
         trace["slots"] = parsed
-        trace["note"] = "read here, never sent to the model"
         conv["slots"] = {**conv["slots"], **parsed}
+        if not policy.has_house_number(text):
+            trace["note"] = ("read here, never sent to the model; no house number in it, "
+                             "so it asks for one")
+            conv = state.advance(conv, "ask", at, why="no house number")
+            conv["asked"] = "ask_address"
+            store.save(conv, at)
+            return conv, [reply.render("ask_address", conv["language"])]
+        trace["note"] = "read here, never sent to the model"
         return collect(conv, state.ADDRESS_UPDATE, at, store, tms, today)
 
     try:
