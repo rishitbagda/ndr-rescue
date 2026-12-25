@@ -1,0 +1,71 @@
+# The service's clock, from outside the service.
+#
+# The app reminds a quiet customer once and then hands the conversation to the
+# desk, and it does that from a loop inside the process. A free Render instance
+# stops when nobody is asking, and the loop stops with it, so on its own the
+# reminder could be late by hours. This workflow calls /cron/sweep every five
+# minutes, which bounds how late a reminder can be to five minutes.
+#
+# The same call keeps the instance awake, so a judge's first click on the live
+# link is not a seventeen-second cold start and a bare 503. That is the second
+# reason this exists, and it is worth as much as the first.
+#
+# The desk key below is the one already published in the README. It is inline on
+# purpose: a repo secret that is not set makes a workflow that silently does
+# nothing, which is worse than a key that cannot do harm. /cron/sweep can only
+# send reminders and hand conversations to a person. It has no delivery-system
+# client and cannot write to a shipment.
+
+name: sweep
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+# A slow run must not cancel the next one, and this job must not hold up
+# anything else in the repository: it is one curl and it reports its own failure.
+concurrency:
+  group: sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Call the live link's sweep
+        env:
+          SWEEP_URL: https://ndr-rescue-w74i.onrender.com/cron/sweep
+          DESK_KEY: xx4YAsHJDDM1ssTlabhP2AMNh5XSbrSx
+        run: |
+          set -u
+          url="$SWEEP_URL?key=$DESK_KEY"
+          code=""
+          payload=""
+          # Two attempts, twenty-five seconds each: a sleeping instance takes
+          # about seventeen seconds to answer, and the second attempt lands on a
+          # warm one.
+          for attempt in 1 2; do
+            body=$(curl -sS -X POST --max-time 25 -w '\n%{http_code}' "$url" 2>&1 || true)
+            code=$(printf '%s\n' "$body" | tail -n 1)
+            payload=$(printf '%s\n' "$body" | sed '$d')
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            echo "attempt $attempt: HTTP $code from $SWEEP_URL"
+            echo "$payload"
+            [ "$attempt" = "1" ] && sleep 5
+          done
+
+          if [ "$code" != "200" ]; then
+            echo "::error::sweep did not answer 200. HTTP $code, body: $payload"
+            exit 1
+          fi
+
+          if ! printf '%s' "$payload" | jq -e 'has("checked") and has("failed") and (.failed | length == 0)' > /dev/null; then
+            echo "::error::sweep answered 200 but the summary is not a clean pass: $payload"
+            exit 1
+          fi
+
+          echo "sweep ok: $payload"
