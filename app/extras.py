@@ -445,11 +445,20 @@ _ADDRESS_KEYS = {"line1", "line2", "line3", "landmark", "house", "pincode",
 
 
 def _scrub(value):
-    """Address fields inside a JSON body, replaced wherever they appear."""
+    """Address fields and shipment ids inside a JSON body, masked wherever they
+    appear. The body echoes what we sent, and what we sent carries the address
+    and the AWB."""
     if isinstance(value, dict):
-        return {name: ("[address]" if str(name).lower() in _ADDRESS_KEYS
-                       else _scrub(inner))
-                for name, inner in value.items()}
+        out = {}
+        for name, inner in value.items():
+            key = str(name).lower()
+            if key in _ADDRESS_KEYS:
+                out[name] = "[address]"
+            elif key in ("awb", "shipment_id", "awb_number"):
+                out[name] = mask_id(inner)
+            else:
+                out[name] = _scrub(inner)
+        return out
     if isinstance(value, list):
         return [_scrub(item) for item in value]
     return value

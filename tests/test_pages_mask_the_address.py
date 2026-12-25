@@ -35,7 +35,8 @@ def seed(store):
     conv["slots"] = {"house": HOUSE, "landmark": LANDMARK, "pincode": PINCODE}
     store.save(conv, AT)
 
-    payload = {"address": {"line1": HOUSE, "landmark": LANDMARK,
+    payload = {"awb": AWB,
+               "address": {"line1": HOUSE, "landmark": LANDMARK,
                            "pincode": PINCODE, "city": "Bengaluru"}}
     key, _ = store.reserve(AWB, "address", payload, AT)
     store.finish(key, "done", json.dumps({"ok": True, **payload}), AT)
@@ -59,6 +60,18 @@ def test_no_address_without_the_desk_key(client, monkeypatch, path):
         assert secret not in body, f"{path} leaks {secret!r} without the key"
     assert "[address]" in body or path == "/export.csv", \
         "the field is replaced, not silently dropped"
+
+
+def test_the_awb_inside_the_body_is_masked_too(client, monkeypatch):
+    """The audit found the address replaced and the awb still full, ten times on
+    one page: the body echoes what we sent, and that carries both."""
+    api, store = client
+    monkeypatch.setenv("DESK_KEY", DESK_KEY)
+    seed(store)
+
+    body = api.get("/writes").text
+    assert AWB not in body, "the awb inside the JSON body is masked as well"
+    assert "*******0777" in body, "it keeps its last four characters"
 
 
 @pytest.mark.parametrize("path", ["/conversations/NDR-MASK", "/writes"])
