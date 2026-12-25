@@ -38,8 +38,18 @@ def test_one_row_per_conversation_newest_first(client):
     saved(st, "NDR-NEW", "2026-12-23T19:30:00", outcome="reattempt")
     lines = api.get("/export.csv").text.splitlines()
     assert len(lines) == 3
-    assert lines[1].startswith("NDR-NEW,AWB-NDR-NEW,Wakefit,INGESTED,reattempt,hinglish,")
+    # The AWB identifies a customer's parcel, so it is masked without the desk
+    # key, the same way the pages mask it. The desk sees the real one.
+    assert lines[1].startswith("NDR-NEW,*******-NEW,Wakefit,INGESTED,reattempt,hinglish,")
     assert lines[2].startswith("NDR-OLD,")
+
+
+def test_the_desk_key_shows_the_real_awb(client, monkeypatch):
+    api, st = client
+    monkeypatch.setenv("DESK_KEY", "desk-key-for-the-test")
+    saved(st, "NDR-NEW", "2026-12-23T19:30:00", outcome="reattempt")
+    body = api.get("/export.csv", params={"key": "desk-key-for-the-test"}).text
+    assert "AWB-NDR-NEW" in body
 
 
 def test_the_customers_phone_number_is_not_in_the_file(client):

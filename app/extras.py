@@ -439,6 +439,67 @@ def mask_phones(text):
     return _PHONE.sub(replace, "" if text is None else str(text))
 
 
+_ADDRESS_KEYS = {"line1", "line2", "line3", "landmark", "house", "pincode",
+                 "address", "flat", "building", "street", "area", "postcode",
+                 "zip", "zipcode"}
+
+
+def _scrub(value):
+    """Address fields inside a JSON body, replaced wherever they appear."""
+    if isinstance(value, dict):
+        return {name: ("[address]" if str(name).lower() in _ADDRESS_KEYS
+                       else _scrub(inner))
+                for name, inner in value.items()}
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    return value
+
+
+def mask_json(text, desk=False, limit=300):
+    """A stored JSON body as a page shows it: address fields replaced.
+
+    The delivery system echoes the payload back, and the payload carries the
+    address the customer gave us. That body was rendered raw on the conversation
+    page and on the write ledger, so anyone with the link could read a house
+    number and a pincode without the desk key.
+
+    The body is parsed before it is shortened. Truncating first made the JSON
+    unparsable, the fallback masked only phone numbers, and the address went out
+    in the clear anyway - which is how this leaked in the first place.
+    """
+    raw = "" if text is None else str(text)
+    if desk:
+        return esc(raw[:limit])
+    # The ledger stores what the delivery system returned, and that is sometimes
+    # JSON inside a JSON string: parse through the wrapping rather than giving up
+    # on the first layer, because giving up is what leaked.
+    value = raw
+    for _ in range(3):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            break
+        if isinstance(parsed, str):
+            value = parsed
+            continue
+        masked = json.dumps(_scrub(parsed), ensure_ascii=False, sort_keys=True)
+        return esc(masked[:limit])
+    return cell(raw[:limit])
+
+
+def mask_id(value):
+    """A shipment id, cut down to its last four characters.
+
+    An AWB is not a phone number and does not match the phone mask, so it used
+    to print in full in the page header and on the ledger. It identifies a
+    customer's parcel, and a page anyone can open should not hand that over.
+    """
+    text = "" if value is None else str(value)
+    if len(text) <= 4:
+        return "*" * len(text)
+    return "*" * (len(text) - 4) + text[-4:]
+
+
 def cell(value):
     """A table cell: masked, then escaped. In that order, so a masked digit
     cannot be escaped into something a browser renders differently."""
@@ -468,7 +529,7 @@ def slots_text(slots, desk=False):
         return "-"
     clean = {}
     for name, value in slots.items():
-        if not desk and name in ("house", "landmark"):
+        if not desk and name in ("house", "landmark", "pincode"):
             clean[name] = "[address]"
         else:
             clean[name] = value
@@ -513,7 +574,9 @@ def render_conversation(conv, desk=False):
     conversation_id = conv.get("conversation_id", "")
     turns = conv.get("turns") or []
     last_at = turns[-1]["at"] if turns else ""
-    summary = (f'{conv.get("brand") or "-"} &middot; {conv.get("awb") or "-"} '
+    awb = conv.get("awb")
+    summary = (f'{conv.get("brand") or "-"} &middot; '
+               f'{shown(awb, desk) if desk else mask_id(awb)} '
                f'&middot; {conv.get("reason_code") or "-"} &middot; '
                f'language {conv.get("language") or "-"} &middot; '
                f'last activity {last_at or "-"}')
@@ -584,7 +647,7 @@ def render_conversation(conv, desk=False):
             body.append(f'<tr><td>{esc(write["action"])}</td>'
                         f'<td class="id">{esc(write["key"])}</td>'
                         f'<td>{esc(write["status"])}</td>'
-                        f'<td class="decision">{esc(str(write["response"])[:300])}'
+                        f'<td class="decision">{mask_json(write["response"], desk)}'
                         "</td></tr>\n")
         body.append("</tbody>\n</table>\n</div>\n")
     else:
@@ -1271,12 +1334,12 @@ def render_writes(writes, desk=False):
         body.append(
             f'<tr><td class="time">{esc(write.get("created_at"))}</td>'
             f'<td class="id">{conversation_link(write.get("conversation_id"), desk)}</td>'
-            f'<td class="id">{shown(write.get("awb"), desk)}</td>'
+            f'<td class="id">{shown(write.get("awb"), desk) if desk else mask_id(write.get("awb"))}</td>'
             f'<td>{esc(write.get("action"))}</td>'
             f'<td class="id">{esc(write.get("key"))}</td>'
             f'<td>{esc(write.get("status"))}</td>'
             f'<td>{repeat_note(write)}</td>'
-            f'<td class="decision">{shown(str(write.get("response"))[:300], desk)}</td>'
+            f'<td class="decision">{mask_json(write.get("response"), desk)}</td>'
             "</tr>\n")
     body.append("</tbody>\n</table>\n</div>\n")
     return page("NDR rescue: writes", "/writes", "".join(body))
@@ -2052,9 +2115,12 @@ def export_csv(key: str = "", desk: str = Cookie(default="")):
             conv = payload_of(row)
             values = (row.get("conversation_id"), row.get("awb"),
                       conv.get("brand") or "", row.get("state"),
-                      row.get("outcome") or "", conv.get("language") or "",
+                      conv.get("outcome") or "", conv.get("language") or "",
                       row.get("updated_at"))
-            yield csv_line([csv_value(value, unlocked) for value in values])
+            cells = [mask_id(value) if (name == "awb" and not unlocked)
+                     else csv_value(value, unlocked)
+                     for name, value in zip(CSV_COLUMNS, values)]
+            yield csv_line(cells)
 
     response = StreamingResponse(
         rows(), media_type="text/csv",
