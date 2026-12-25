@@ -444,27 +444,55 @@ _ADDRESS_KEYS = {"line1", "line2", "line3", "landmark", "house", "pincode",
                  "zip", "zipcode"}
 
 
-def _scrub(value):
+ID_KEYS = ("awb", "shipment_id", "awb_number")
+
+
+def _ids_in(value, found=None):
+    """Every shipment id the body carries, wherever it sits."""
+    found = set() if found is None else found
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            if str(name).lower() in ID_KEYS and isinstance(inner, (str, int)):
+                found.add(str(inner))
+            else:
+                _ids_in(inner, found)
+    elif isinstance(value, list):
+        for item in value:
+            _ids_in(item, found)
+    return found
+
+
+def _scrub(value, ids=()):
     """Address fields and shipment ids inside a JSON body, masked wherever they
-    appear. The body echoes what we sent, and what we sent carries the address
-    and the AWB."""
+    appear.
+
+    The body echoes what we sent, and what we sent carries the address and the
+    AWB. Masking only the `awb` key was cosmetic: a payment link two fields to
+    the right ended in the same id, so the id was recoverable from the page. So
+    the id is replaced inside every string value too, not just under its own key.
+    """
     if isinstance(value, dict):
         out = {}
         for name, inner in value.items():
             key = str(name).lower()
             if key in _ADDRESS_KEYS:
                 out[name] = "[address]"
-            elif key in ("awb", "shipment_id", "awb_number"):
+            elif key in ID_KEYS:
                 out[name] = mask_id(inner)
             else:
-                out[name] = _scrub(inner)
+                out[name] = _scrub(inner, ids)
         return out
     if isinstance(value, list):
-        return [_scrub(item) for item in value]
+        return [_scrub(item, ids) for item in value]
+    if isinstance(value, str):
+        for ident in ids:
+            if ident and ident in value:
+                value = value.replace(ident, mask_id(ident))
+        return value
     return value
 
 
-def mask_json(text, desk=False, limit=300):
+def mask_json(text, desk=False, limit=300, ids=()):
     """A stored JSON body as a page shows it: address fields replaced.
 
     The delivery system echoes the payload back, and the payload carries the
@@ -491,7 +519,9 @@ def mask_json(text, desk=False, limit=300):
         if isinstance(parsed, str):
             value = parsed
             continue
-        masked = json.dumps(_scrub(parsed), ensure_ascii=False, sort_keys=True)
+        known = set(str(i) for i in ids if i) | _ids_in(parsed)
+        masked = json.dumps(_scrub(parsed, known), ensure_ascii=False,
+                            sort_keys=True)
         return esc(masked[:limit])
     return cell(raw[:limit])
 
@@ -656,7 +686,7 @@ def render_conversation(conv, desk=False):
             body.append(f'<tr><td>{esc(write["action"])}</td>'
                         f'<td class="id">{esc(write["key"])}</td>'
                         f'<td>{esc(write["status"])}</td>'
-                        f'<td class="decision">{mask_json(write["response"], desk)}'
+                        f'<td class="decision">{mask_json(write["response"], desk, ids=[conv.get("awb")])}'
                         "</td></tr>\n")
         body.append("</tbody>\n</table>\n</div>\n")
     else:
@@ -1348,7 +1378,7 @@ def render_writes(writes, desk=False):
             f'<td class="id">{esc(write.get("key"))}</td>'
             f'<td>{esc(write.get("status"))}</td>'
             f'<td>{repeat_note(write)}</td>'
-            f'<td class="decision">{mask_json(write.get("response"), desk)}</td>'
+            f'<td class="decision">{mask_json(write.get("response"), desk, ids=[write.get("awb")])}</td>'
             "</tr>\n")
     body.append("</tbody>\n</table>\n</div>\n")
     return page("NDR rescue: writes", "/writes", "".join(body))

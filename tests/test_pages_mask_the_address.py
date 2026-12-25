@@ -37,7 +37,10 @@ def seed(store):
 
     payload = {"awb": AWB,
                "address": {"line1": HOUSE, "landmark": LANDMARK,
-                           "pincode": PINCODE, "city": "Bengaluru"}}
+                           "pincode": PINCODE, "city": "Bengaluru"},
+               # A link that ends in the same id: masking only the awb key left
+               # the id recoverable two fields to the right.
+               "payment_link": f"https://pay.dellivery.example/{AWB}"}
     key, _ = store.reserve(AWB, "address", payload, AT)
     store.finish(key, "done", json.dumps({"ok": True, **payload}), AT)
     # The conversation page finds its writes through the timeline, which is
@@ -71,7 +74,31 @@ def test_the_awb_inside_the_body_is_masked_too(client, monkeypatch):
 
     body = api.get("/writes").text
     assert AWB not in body, "the awb inside the JSON body is masked as well"
-    assert "*******0777" in body, "it keeps its last four characters"
+    from app.extras import mask_id
+
+    assert mask_id(AWB) in body, "it keeps its last four characters"
+    assert f"pay.dellivery.example/{AWB}" not in body, \
+        "and the id inside a link is masked too, or the mask is cosmetic"
+    assert f"pay.dellivery.example/{mask_id(AWB)}" in body, \
+        "the link is still readable, just not scannable"
+
+
+def test_a_link_with_no_awb_field_beside_it_is_still_masked(client, monkeypatch):
+    """The general case: the page knows the shipment id from the row, so a body
+    that carries only a link cannot smuggle it back."""
+    import json as _json
+    api, store = client
+    monkeypatch.setenv("DESK_KEY", DESK_KEY)
+    seed(store)
+    key, _ = store.reserve(AWB, "payment-mode",
+                           {"mode": "prepaid",
+                            "note": f"link https://pay.dellivery.example/{AWB}"}, AT)
+    store.finish(key, "done",
+                 _json.dumps({"ok": True,
+                              "note": f"pay at https://pay.dellivery.example/{AWB}"}), AT)
+
+    body = api.get("/writes").text
+    assert AWB not in body
 
 
 @pytest.mark.parametrize("path", ["/conversations/NDR-MASK", "/writes"])
