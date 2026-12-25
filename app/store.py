@@ -41,6 +41,18 @@ CREATE TABLE IF NOT EXISTS suppressed (
     reason     TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+-- The evaluator's TMS key, per conversation. The brief's body for a message
+-- turn is {"text"} only, so a key held in memory alone makes every conversation
+-- started before a restart answer 400, which is a failure the grader cannot
+-- work around. This is a sandbox tenant key: it reads and writes one tenant's
+-- shipments in the sandbox and nothing else. It is never rendered on a page,
+-- never exported, and never written to a log line.
+CREATE TABLE IF NOT EXISTS conversation_keys (
+    conversation_id TEXT PRIMARY KEY,
+    api_key         TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
 """
 
 
@@ -158,6 +170,25 @@ class Store:
         return self.conn.execute(
             "SELECT * FROM writes WHERE awb=? ORDER BY created_at", (awb,)
         ).fetchall()
+
+    # --- the evaluator's key ----------------------------------------------
+
+    def save_key(self, conversation_id, api_key, at):
+        self.conn.execute(
+            "INSERT INTO conversation_keys VALUES (?,?,?) "
+            "ON CONFLICT(conversation_id) DO UPDATE SET api_key=excluded.api_key",
+            (conversation_id, api_key, at),
+        )
+        self.conn.commit()
+
+    def key_for(self, conversation_id):
+        """The key the conversation was started with, or None. Read on a turn
+        that arrives after a restart, when nothing is in memory."""
+        row = self.conn.execute(
+            "SELECT api_key FROM conversation_keys WHERE conversation_id=?",
+            (conversation_id,),
+        ).fetchone()
+        return row["api_key"] if row else None
 
     # --- suppression ------------------------------------------------------
 

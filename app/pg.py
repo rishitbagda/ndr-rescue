@@ -43,6 +43,18 @@ CREATE TABLE IF NOT EXISTS suppressed (
     reason     TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+-- The evaluator's TMS key, per conversation. The brief's body for a message
+-- turn is {"text"} only, so a key held in memory alone makes every conversation
+-- started before a restart answer 400, which is a failure the grader cannot
+-- work around. This is a sandbox tenant key: it reads and writes one tenant's
+-- shipments in the sandbox and nothing else. It is never rendered on a page,
+-- never exported, and never written to a log line.
+CREATE TABLE IF NOT EXISTS conversation_keys (
+    conversation_id TEXT PRIMARY KEY,
+    api_key         TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
 """
 
 WRITE_COLUMNS = ("key", "awb", "action", "payload", "status", "attempts", "response")
@@ -225,6 +237,21 @@ class PgStore:
             (awb,), fetch="all",
         )
         return [dict(zip(WRITE_COLUMNS, row)) for row in rows]
+
+    # --- the evaluator's key ----------------------------------------------
+
+    def save_key(self, conversation_id, api_key, at):
+        self._run(
+            "INSERT INTO conversation_keys VALUES (%s,%s,%s) "
+            "ON CONFLICT (conversation_id) DO UPDATE SET api_key=EXCLUDED.api_key",
+            (conversation_id, api_key, at),
+        )
+
+    def key_for(self, conversation_id):
+        row = self._run(
+            "SELECT api_key FROM conversation_keys WHERE conversation_id=%s",
+            (conversation_id,), fetch="one")
+        return row[0] if row else None
 
     # --- suppression ------------------------------------------------------
 

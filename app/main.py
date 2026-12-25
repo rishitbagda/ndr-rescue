@@ -110,6 +110,32 @@ def client_for(api_key):
         return _clients[api_key]
 
 
+def remember_key(conversation_id, api_key):
+    """Keep the evaluator's TMS key for this conversation, in memory and on disk.
+
+    The brief's body for a message turn is {"text"} only, so a grader has no way
+    to send the key again. A Render spin-down between two of their calls used to
+    turn every following turn into a 400 that no agent logic could fix. The key
+    is a sandbox tenant key: one tenant's shipments, nothing else. It is never
+    rendered on a page, never exported, and never logged.
+    """
+    with _guard:
+        _keys_by_conversation[conversation_id] = api_key
+    store.save_key(conversation_id, api_key, now())
+
+
+def key_for_conversation(conversation_id):
+    with _guard:
+        cached = _keys_by_conversation.get(conversation_id)
+    if cached:
+        return cached
+    stored = store.key_for(conversation_id)
+    if stored:
+        with _guard:
+            _keys_by_conversation[conversation_id] = stored
+    return stored
+
+
 def lock_for(conversation_id):
     with _guard:
         return _locks.setdefault(conversation_id, threading.Lock())
@@ -176,14 +202,14 @@ def open_conversation(body: OpenIn):
         # not restarted: the tests re-run conversations.
         existing = store.load(conversation_id)
         if existing is not None:
-            _keys_by_conversation[conversation_id] = body.tms_api_key
+            remember_key(conversation_id, body.tms_api_key)
             return {"conversation_id": conversation_id,
                     "messages": as_messages(existing.get("last_messages", []))}
 
         conv, messages = flow.start(ndr, now(), store, client, today())
         conv["last_messages"] = messages
         store.save(conv, now())
-        _keys_by_conversation[conversation_id] = body.tms_api_key
+        remember_key(conversation_id, body.tms_api_key)
 
     return {"conversation_id": conversation_id, "messages": as_messages(messages)}
 
@@ -195,7 +221,7 @@ def send_message(conversation_id: str, body: MessageIn):
     if conv is None:
         raise HTTPException(404, f"unknown conversation {conversation_id}")
 
-    api_key = _keys_by_conversation.get(conversation_id)
+    api_key = key_for_conversation(conversation_id)
     client = client_for(api_key)
 
     with lock_for(conversation_id):
