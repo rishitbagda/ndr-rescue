@@ -69,3 +69,27 @@ jobs:
           fi
 
           echo "sweep ok: $payload"
+
+      - name: Poll the delivery system
+        # The other half of the clock: this is how a real NDR arrives without the
+        # grader. It needs TMS_API_KEY on the instance; until that is set the
+        # route answers 503 and this step says so instead of failing every five
+        # minutes, because a red run nobody can fix by pushing is noise.
+        env:
+          POLL_URL: https://ndr-rescue-w74i.onrender.com/cron/poll
+          DESK_KEY: xx4YAsHJDDM1ssTlabhP2AMNh5XSbrSx
+        run: |
+          set -u
+          body=$(curl -sS -X POST --max-time 25 -w '\n%{http_code}' "$POLL_URL?key=$DESK_KEY" 2>&1 || true)
+          code=$(printf '%s\n' "$body" | tail -n 1)
+          payload=$(printf '%s\n' "$body" | sed '$d')
+
+          if [ "$code" = "503" ]; then
+            echo "::notice::polling is off on this instance: $payload"
+            exit 0
+          fi
+          if [ "$code" != "200" ]; then
+            echo "::error::poll did not answer 200. HTTP $code, body: $payload"
+            exit 1
+          fi
+          echo "poll ok: $payload"

@@ -516,20 +516,99 @@ def load_demo():
 
 # --- optional: the webhook the TMS can push to ----------------------------
 
+def server_tms_key():
+    """The delivery system key this instance holds itself.
+
+    The evaluator brings its own key per request and that is not this one. The
+    webhook and the poller have no caller to take a key from - the delivery
+    system does not know ours - so they use the tenant key the deployment is
+    configured with.
+    """
+    return os.environ.get("TMS_API_KEY", "").strip()
+
+
+def require_cron(key):
+    """The key discipline for every route a scheduler or the TMS calls.
+
+    404 without the desk key, the same answer an unknown path gives, so a probe
+    learns nothing. 503 with a sentence when the instance has no delivery-system
+    key, because a poller that silently does nothing looks exactly like a quiet
+    day.
+    """
+    if not extras.desk_unlocked(key):
+        raise HTTPException(404, "Not Found")
+    if not server_tms_key():
+        raise HTTPException(
+            503, "TMS_API_KEY is not set on this instance, so there is no key to "
+                 "reach the delivery system with")
+
+
 @app.post("/webhook")
-def webhook(event: dict):
-    """ndr.created from the TMS. Unauthenticated on purpose in the sandbox; the
-    poller below is the path that runs in production here."""
-    return {"received": True}
+def webhook(event: dict, key: str = ""):
+    """ndr.created from the TMS: start the conversation for that AWB.
+
+    It used to answer {"received": true} and do nothing, while ARCHITECTURE
+    described a poller, so on the deployed service an NDR could not arrive at all
+    without the grader driving it. This starts the conversation, answers where it
+    got to, and is idempotent: a webhook that fires twice is normal.
+    """
+    require_cron(key)
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    awb = str(event.get("awb") or data.get("awb") or "").strip()
+    if not awb:
+        raise HTTPException(422, "the event carries no awb")
+
+    client = client_for(server_tms_key())
+    ndr = find_ndr(awb, client)
+    if ndr is None:
+        raise HTTPException(404, f"no NDR found for {awb}")
+
+    conversation_id = ndr.get("ndr_id") or awb
+    with lock_for(conversation_id):
+        existing = store.load(conversation_id)
+        if existing is not None:
+            return {"received": True, "conversation_id": conversation_id,
+                    "started": False}
+        conv, messages = flow.start(ndr, now(), store, client, today())
+        conv["last_messages"] = messages
+        store.save(conv, now())
+    return {"received": True, "conversation_id": conversation_id,
+            "started": True, "messages": as_messages(messages)}
+
+
+@app.get("/cron/poll")
+@app.post("/cron/poll")
+def cron_poll(key: str = ""):
+    """One poll of the delivery system, for a scheduler outside the instance.
+
+    The path the kick-off call describes: poll the NDR feed, one conversation
+    each. Keyed and configured the same way as /cron/sweep.
+    """
+    require_cron(key)
+    return {"at": now(), **poll_once(server_tms_key())}
 
 
 def poll_once(api_key):
-    """Every open NDR row, one conversation each. The cron path."""
+    """Every open NDR row, one conversation each. Returns what it did.
+
+    One row that fails is recorded and the poll carries on: a single malformed
+    NDR must not stop the other two thousand.
+    """
     client = client_for(api_key)
     started = 0
+    failed = []
     for ndr in client.all_ndr(status="open"):
-        if store.load(ndr.get("ndr_id") or ndr["awb"]) is not None:
+        conversation_id = ndr.get("ndr_id") or ndr.get("awb")
+        if not conversation_id or store.load(conversation_id) is not None:
             continue
-        flow.start(ndr, now(), store, client, today())
-        started += 1
-    return started
+        try:
+            with lock_for(conversation_id):
+                if store.load(conversation_id) is not None:
+                    continue
+                conv, messages = flow.start(ndr, now(), store, client, today())
+                conv["last_messages"] = messages
+                store.save(conv, now())
+            started += 1
+        except Exception as error:  # noqa: BLE001 - one row must not stop the poll
+            failed.append({"id": conversation_id, "error": str(error)})
+    return {"started": started, "failed": failed}
