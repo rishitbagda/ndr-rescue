@@ -32,6 +32,7 @@ sweep.
 """
 
 import datetime as dt
+import ipaddress
 import json
 import os
 import threading
@@ -194,6 +195,33 @@ def allocate(store, at=None):
     conv["play"] = True
     store.save(conv, at)
     return conv
+
+
+def visitor_of(forwarded, client_host):
+    """Who is asking, from the proxy chain rather than from the socket.
+
+    The site sits behind Cloudflare, so `request.client.host` on the host is an
+    edge address and every visitor shares one bucket. That made the budget a
+    site-wide forty replies an hour: the first judge after our own testing was
+    told to come back later, on a page whose whole job is to talk to them.
+
+    The leftmost address that is not private is the visitor. A chain can be
+    written by the client, so this is a limit on our own bill rather than a
+    security boundary: the worst a forger can do is spend their own budget under
+    another name, and the turn cap and the slots still bound the total.
+    """
+    for part in str(forwarded or "").split(","):
+        candidate = part.strip()
+        if not candidate:
+            continue
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if address.is_private or address.is_loopback or address.is_link_local:
+            continue
+        return candidate
+    return client_host or "unknown"
 
 
 # --- the hour's budget ----------------------------------------------------

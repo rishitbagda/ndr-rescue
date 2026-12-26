@@ -527,6 +527,14 @@ def load_demo():
 # with a reply box that runs the real state machine. No desk key, because a
 # customer has no key either, and nothing here can reach a shipment.
 
+def visitor_of(request):
+    """The visitor behind the proxy. See play.visitor_of for why the socket
+    address is the wrong answer on the host."""
+    return play_module.visitor_of(
+        request.headers.get("x-forwarded-for"),
+        request.client.host if request.client else "")
+
+
 @app.get("/play")
 def play_start():
     """A fresh conversation, in the least recently used slot.
@@ -550,9 +558,8 @@ def play(conversation_id: str, request: Request):
     conv = store.load(conversation_id)
     if conv is None:
         raise HTTPException(404, "not found")
-    visitor = request.client.host if request.client else "unknown"
     return HTMLResponse(play_module.render(
-        conv, conversation_id, limited=play_module.budget_spent(visitor)))
+        conv, conversation_id, limited=play_module.budget_spent(visitor_of(request))))
 
 
 @app.post("/play/{conversation_id}")
@@ -565,8 +572,7 @@ async def play_reply(conversation_id: str, request: Request):
         raise HTTPException(404, "not found")
     if store.load(conversation_id) is None:
         raise HTTPException(404, "not found")
-    visitor = request.client.host if request.client else "unknown"
-    if play_module.rate_limited(visitor):
+    if play_module.rate_limited(visitor_of(request)):
         # The hour's budget is spent. Back to the conversation, which says so,
         # rather than a 429 the visitor cannot read.
         return RedirectResponse(f"/play/{conversation_id}", status_code=303)

@@ -291,3 +291,53 @@ def test_the_demo_button_restores_the_six(client):
     assert len([row for row in st.recent(50)
                 if (extras.payload_of(row) or {}).get("demo")
                 and not (extras.payload_of(row) or {}).get("play")]) == 6
+
+
+# --- who the budget is counted against ------------------------------------
+
+def test_two_forwarded_visitors_do_not_share_a_bucket(client, monkeypatch):
+    """Behind Cloudflare the socket address is an edge address, so the budget
+    has to follow the header. Otherwise one visitor's forty replies stop the
+    whole site."""
+    api, st = client
+    monkeypatch.setattr(play, "REPLIES_PER_HOUR", 2)
+    say(monkeypatch, "reattempt", {})
+
+    first = start(api)
+    for _ in range(3):
+        api.post(f"/play/{first}", data={"text": "hmm"},
+                 headers={"X-Forwarded-For": "49.36.100.7"})
+
+    second = start(api)
+    api.post(f"/play/{second}", data={"text": "hmm"},
+             headers={"X-Forwarded-For": "8.8.8.8"})
+    assert play.customer_turns(st.load(second)) == 1, (
+        "a different visitor still gets their own replies")
+    assert "this hour" in api.get(f"/play/{first}",
+                                  headers={"X-Forwarded-For": "49.36.100.7"}).text
+
+
+def test_the_visitor_is_the_leftmost_public_address():
+    assert play.visitor_of("49.36.100.7, 10.0.0.2", "1.1.1.1") == "49.36.100.7"
+    assert play.visitor_of("10.0.0.2, 192.168.1.5", "1.1.1.1") == "1.1.1.1", (
+        "a chain of private hops falls back to the socket")
+    assert play.visitor_of("", "1.1.1.1") == "1.1.1.1"
+    assert play.visitor_of(None, None) == "unknown"
+
+
+def test_a_refused_turn_stores_nothing(client, monkeypatch):
+    """A message the budget turned away must not sit in the conversation looking
+    like something nobody answered."""
+    api, st = client
+    conversation_id = start(api)
+    monkeypatch.setattr(play, "REPLIES_PER_HOUR", 1)
+    say(monkeypatch, "reattempt", {})
+
+    api.post(f"/play/{conversation_id}", data={"text": "first"},
+             headers={"X-Forwarded-For": "49.36.100.7"})
+    before = play.customer_turns(st.load(conversation_id))
+    api.post(f"/play/{conversation_id}", data={"text": "second"},
+             headers={"X-Forwarded-For": "49.36.100.7"})
+    conv = st.load(conversation_id)
+    assert play.customer_turns(conv) == before
+    assert all(turn.get("customer") != "second" for turn in conv["turns"])
