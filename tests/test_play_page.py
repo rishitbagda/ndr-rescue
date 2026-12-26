@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
-from app import extras, flow, play, state, sweep
+from app import extras, flow, play, policy, state, sweep
+from app.play import DAY_WORDS
 
 AT = "2026-12-26T16:00:00+05:30"
 TODAY = dt.date(2026, 12, 26)
@@ -341,3 +342,71 @@ def test_a_refused_turn_stores_nothing(client, monkeypatch):
     conv = st.load(conversation_id)
     assert play.customer_turns(conv) == before
     assert all(turn.get("customer") != "second" for turn in conv["turns"])
+
+
+# --- the samples name a day the machine will accept -----------------------
+# Two rules have to hold for a sample to be worth clicking: the day it names is
+# one policy.valid_date accepts, and an evening offered today is not already
+# gone. Both are checked on the pilot's clock across a whole week and both ends
+# of the day.
+
+def ist(day, hour):
+    return dt.datetime(day.year, day.month, day.day, hour, 0, tzinfo=play.PILOT_TZ)
+
+
+def named_offset(text):
+    """Which day word a sample used, as an offset in days.
+
+    Longest first: "the day after tomorrow" contains "tomorrow", and Tamil
+    "நாளை மறுநாள்" contains "நாளை", so a shortest-first match would read both as
+    one day ahead and the test would pass on a wrong answer.
+    """
+    for offset in (3, 2, 1, 0):
+        if any(DAY_WORDS[language][offset] in text for language in DAY_WORDS):
+            return offset
+    raise AssertionError(f"no day word in {text!r}")
+
+
+def test_the_samples_use_today_while_the_evening_is_ahead():
+    four = play.samples(ist(dt.date(2026, 12, 26), 9))     # Saturday morning
+    assert four[0][2] == "Please send it today evening"
+    assert four[1][2] == "aaj shaam bhej do"
+
+
+def test_a_stale_evening_moves_to_the_next_day():
+    """20:00 on a Saturday: an evening slot today has gone, and tomorrow is the
+    Sunday the machine refuses, so the samples point at Monday."""
+    four = play.samples(ist(dt.date(2026, 12, 26), 20))
+    assert four[0][2] == "Please send it the day after tomorrow evening"
+    assert four[1][2] == "parso shaam bhej do"
+    assert named_offset(four[0][2]) == 2
+
+
+def test_a_stale_evening_on_a_weekday_moves_to_tomorrow():
+    four = play.samples(ist(dt.date(2026, 12, 22), 20))    # Tuesday night
+    assert four[0][2] == "Please send it tomorrow evening"
+
+
+def test_sunday_is_never_offered_whatever_the_hour():
+    for hour in (0, 9, 14, 15, 22, 23):
+        four = play.samples(ist(dt.date(2026, 12, 27), hour))   # a Sunday
+        for _label, _language, text in four:
+            assert named_offset(text) >= 1, (
+                f"{text!r} offers Sunday itself at {hour}:00")
+
+
+def test_every_sample_names_a_day_policy_accepts_and_a_live_slot():
+    """All seven weekdays, before and after the cutoff. A sample that fails here
+    sends the first click of the demo into the re-ask loop."""
+    for day_number in range(20, 27):
+        day = dt.date(2026, 12, day_number)
+        for hour in (0, 9, 14, 15, 22, 23):
+            moment = ist(day, hour)
+            for _label, _language, text in play.samples(moment):
+                offset = named_offset(text)
+                named = day + dt.timedelta(days=offset)
+                assert policy.valid_date(named.isoformat(), day), (
+                    f"{text!r} at {moment} names {named}, which the policy refuses")
+                if offset == 0:
+                    assert hour < play.EVENING_CUTOFF_HOUR, (
+                        f"{text!r} at {moment} offers an evening that has gone")

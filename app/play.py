@@ -58,15 +58,71 @@ TURN_CAP = 8
 # Counted per address in this process; the pilot runs one instance.
 REPLIES_PER_HOUR = int(os.environ.get("PLAY_REPLIES_PER_HOUR", "40"))
 
-# The four, one per language the pilot speaks, and the kind of thing a customer
-# sends at the point a fresh conversation is at: an opening message asking about
-# the delivery, waiting for an answer.
-SAMPLES = (
-    ("English", "en", "Please send it tomorrow evening"),
-    ("Hinglish", "hinglish", "Kal shaam bhej do"),
-    ("हिंदी", "hi", "कल शाम भेज दीजिए"),
-    ("தமிழ்", "ta", "நாளை மாலை அனுப்புங்கள்"),
-)
+# The four sample replies, one per language the pilot speaks: the kind of thing
+# a customer sends at the point a fresh conversation is at, which is an opening
+# message asking about the delivery.
+#
+# The day is chosen, not fixed, and it has to clear two rules the validator will
+# apply to it anyway:
+#
+# - Sunday is never attempted, so a fixed "tomorrow" on a Saturday sends the
+#   visitor into the re-ask loop on the one day the machine is right to refuse.
+# - An evening slot offered after the working day has gone is stale: the machine
+#   would accept the date, and the desk would have booked a courier for a
+#   delivery that could not happen. The samples stop offering today once the
+#   afternoon is over.
+#
+# The clock is the pilot's, not the server's. The host runs in UTC, so at 20:00
+# in Mumbai its "today" is still mid-afternoon; reading the server's clock here
+# would keep offering an evening that has already passed.
+PILOT_TZ = dt.timezone(dt.timedelta(hours=5, minutes=30))   # IST
+EVENING_CUTOFF_HOUR = 15
+
+DAY_WORDS = {
+    "en": ("today", "tomorrow", "the day after tomorrow", "in three days"),
+    "hinglish": ("aaj", "kal", "parso", "teen din baad"),
+    "hi": ("आज", "कल", "परसों", "तीन दिन बाद"),
+    "ta": ("இன்று", "நாளை", "நாளை மறுநாள்", "மூன்று நாட்களில்"),
+}
+
+SAMPLE_SENTENCE = {
+    "en": "Please send it {day} evening",
+    "hinglish": "{day} shaam bhej do",
+    "hi": "{day} शाम भेज दीजिए",
+    "ta": "{day} மாலை அனுப்புங்கள்",
+}
+
+
+def next_day(today, hour):
+    """How many days ahead the samples should point, on the pilot's clock.
+
+    Today while the evening is still ahead and today is not a Sunday, otherwise
+    the first day after that which the validator will accept. Bounded by the
+    same three-day window the validator uses, so it can never point at a day the
+    machine would refuse.
+    """
+    offset = 0 if hour < EVENING_CUTOFF_HOUR else 1
+    while offset <= 3:
+        candidate = today + dt.timedelta(days=offset)
+        if candidate.weekday() != 6:
+            return offset
+        offset += 1
+    return 3
+
+
+def samples(now=None):
+    """The four sample replies, naming a day and a slot the machine will take.
+
+    `now` is the pilot's clock; the tests freeze it across a week and either end
+    of the day.
+    """
+    moment = now or dt.datetime.now(PILOT_TZ)
+    offset = next_day(moment.date(), moment.hour)
+    return tuple(
+        (LANGUAGE_NAMES[language], language,
+         SAMPLE_SENTENCE[language].format(day=DAY_WORDS[language][offset]))
+        for language in ("en", "hinglish", "hi", "ta")
+    )
 
 LANGUAGE_NAMES = {"en": "English", "hinglish": "Hinglish", "hi": "हिंदी", "ta": "தமிழ்"}
 
@@ -381,17 +437,20 @@ def reply_forms(conv, conversation_id, limited=False):
                 "address. The budget is what keeps a public page from spending "
                 "the model quota; it resets by itself.</p>\n")
 
-    samples = " &middot; ".join(
+    sample_buttons = " &middot; ".join(
         f'<form method="post" action="/play/{extras.esc(conversation_id)}" '
         f'style="display:inline"><input type="hidden" name="text" '
         f'value="{extras.esc(text)}"><button>{extras.esc(text)}</button>'
         f'<span class="sub"> {extras.esc(label)}</span></form>'
-        for label, _language, text in SAMPLES)
+        for label, _language, text in samples())
     return (f'<form method="post" action="/play/{extras.esc(conversation_id)}">'
             '<p><input name="text" size="60" placeholder="Type as the customer" '
             'autocomplete="off"> <button>Send as the customer</button></p></form>\n'
-            f'<p class="sub">Or send one of these, one per language:<br>{samples}'
-            "</p>\n")
+            '<p class="sub">Or send one of these, one per language. They name a '
+            "day and a slot the delivery system will actually attempt: today "
+            "while the evening is still ahead, otherwise the next day that is "
+            "not a Sunday.<br>"
+            f"{sample_buttons}</p>\n")
 
 
 def other_links(conversation_id):
