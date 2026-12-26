@@ -51,8 +51,8 @@ def test_the_list_marks_them_and_says_what_they_are(client):
     api, st = client
     api.post("/conversations/demo")
     body = api.get("/conversations?demo=loaded").text
-    assert "Load the demo conversations" in body
-    assert "Loaded 6 demo conversations." in body
+    assert "Load or reset the demo conversations" in body
+    assert "Reset the 6 demo conversations to their starting point." in body
     assert "synthetic" in body
     assert body.count('<span class="outcome">demo</span>') == 6, "one tag per row"
 

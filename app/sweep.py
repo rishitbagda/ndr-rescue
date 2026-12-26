@@ -123,6 +123,12 @@ def sweep(store, now=None, limit=None):
             continue
         if conv.get("state") not in WATCHED:
             continue
+        if conv.get("demo") or conv.get("play"):
+            # A synthetic conversation has no customer to remind and no desk to
+            # hand it to. Sweeping one is how the demo conversations were eaten:
+            # the reminder at fifteen minutes and the hand-off at two hours turn
+            # a demo into a no_reply nobody asked for.
+            continue
         summary["checked"] += 1
         try:
             owed = due(conv, now)

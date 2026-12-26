@@ -102,7 +102,7 @@ def nav(here):
              ("Eval", "/eval"), ("Writes", "/writes"), ("Queue", "/queue"),
              ("Insights", "/insights"), ("Suppressions", "/suppressions"),
              ("Guards", "/guards"), ("Templates", "/templates"),
-             ("Play the customer", "/play/" + PLAY_DEFAULT),
+             ("Play the customer", "/play"),
              ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
@@ -894,7 +894,7 @@ def demo_conversations(now=None):
     ]
 
 
-def load_demo(store, now=None):
+def load_demo(store, now=None, reset=False):
     """Write the demo conversations that are not there yet. Returns how many.
 
     A second press adds nothing: each row has a fixed id and is only written
@@ -903,8 +903,14 @@ def load_demo(store, now=None):
     """
     created = 0
     for conv in demo_conversations(now):
-        if store.load(conv["conversation_id"]) is not None:
+        exists = store.load(conv["conversation_id"]) is not None
+        if exists and not reset:
             continue
+        if exists:
+            # A demo that has been played or swept is not the tour it was: the
+            # clock turns an unanswered one into a no_reply. Reset puts the six
+            # back where a judge expects to find them.
+            store.delete(conv["conversation_id"])
         store.save(conv, conv["turns"][0]["at"])
         created += 1
     return created
@@ -913,31 +919,32 @@ def load_demo(store, now=None):
 def demo_button():
     """The one POST the console offers besides a takeover, and what it does."""
     return ('<form method="post" action="/conversations/demo" class="filters">'
-            "<button>Load the demo conversations</button>"
+            "<button>Load or reset the demo conversations</button>"
             '<span class="sub">six synthetic conversations, nothing written to '
             "the delivery system</span></form>\n"
-            '<p class="sub">' + play_link() + " &middot; the customer's side of "
-            "one of them, as a chat you can reply in.</p>\n")
-
-
-# The customer channel. One demo conversation is the entry point because it is
-# the one waiting on a read-back: one click on any sample reply shows the whole
-# story, including the write the conversation would make.
-PLAY_DEFAULT = "DEMO-0002"
+            '<p class="sub">' + play_link() + " &middot; the customer channel: a "
+            "fresh synthetic conversation, with a reply box that runs the real "
+            "state machine.</p>\n")
 
 
 def play_link(conversation_id=None, label="Play the customer"):
-    """A link to the chat page, not a button: it is a GET, and it writes nothing."""
-    target = conversation_id or PLAY_DEFAULT
-    return f'<a href="/play/{esc(target)}">{esc(label)}</a>'
+    """A link to the customer channel.
+
+    Bare /play hands the visitor a fresh synthetic conversation, which is the
+    point: the six fixed demo rows have usually been through the clock already,
+    so opening one lands in a conversation that has finished.
+    """
+    target = f"/play/{esc(conversation_id)}" if conversation_id else "/play"
+    return f'<a href="{target}">{esc(label)}</a>'
 
 
 def demo_note(count, just_loaded=False):
     """One line, so a synthetic row is never mistaken for real work."""
     if not count:
         return ""
-    head = (f"Loaded {count} demo conversation"
-            + ("s" if count != 1 else "") + ". ") if just_loaded else ""
+    head = (f"Reset the {count} demo conversation"
+            + ("s" if count != 1 else "") + " to their starting point. "
+            ) if just_loaded else ""
     return (f'<p class="sub">{head}{count} of these are synthetic, marked '
             "<b>demo</b>. They are left out of the dashboard's numbers and they "
             "never reached the delivery system.</p>\n")
@@ -1656,8 +1663,16 @@ def takeover_refused(note, conversation_id):
 @router.post("/conversations/{conversation_id}/takeover")
 def takeover_route(conversation_id: str, key: str = "", by: str = "",
                    desk: str = Cookie(default="")):
-    """The desk takes a conversation over. No delivery-system write, ever."""
-    if not desk_unlocked(key=key, cookie=desk):
+    """The desk takes a conversation over. No delivery-system write, ever.
+
+    The key is required, with one exception: a synthetic conversation, because
+    the point of one is that a judge can press the console's own button and watch
+    the machine go quiet. A real conversation keeps needing the key, and the page
+    that offers the button on a demo never carries one.
+    """
+    existing = store().load(conversation_id)
+    synthetic = bool(existing and is_demo(existing))
+    if not desk_unlocked(key=key, cookie=desk) and not synthetic:
         code, title, line = takeover_refused("refused", conversation_id)
         return HTMLResponse(page("NDR rescue: takeover refused", "/queue",
                                  f"<h1>{title}</h1>\n<p class=\"sub\">{line}"
@@ -1678,9 +1693,11 @@ def takeover_route(conversation_id: str, key: str = "", by: str = "",
 
     # Back to the conversation, so the desk sees the state it just took and the
     # event on the timeline. 303 so a refresh does not repeat the POST.
-    response = RedirectResponse(
-        f"/conversations/{quote(str(conversation_id), safe='')}", status_code=303)
-    set_desk_cookie(response)
+    back = (f"/play/{quote(str(conversation_id), safe='')}" if synthetic
+            else f"/conversations/{quote(str(conversation_id), safe='')}")
+    response = RedirectResponse(back, status_code=303)
+    if not synthetic:
+        set_desk_cookie(response)
     return response
 
 

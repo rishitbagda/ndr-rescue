@@ -492,7 +492,12 @@ def conversations(request: Request, key: str = "", desk: str = Cookie(default=""
     the same rows are filtered and then rendered the same way.
     """
     unlocked = extras.desk_unlocked(key=key, cookie=desk)
-    rows = store.recent()
+    # The play conversations are left out of the desk's list: there are up to
+    # PLAY_SLOTS of them, they are made and remade by visitors, and the six
+    # curated demos are the tour this page offers. A play row is still excluded
+    # from every number, wherever it is read from.
+    rows = [row for row in store.recent()
+            if not (extras.payload_of(row) or {}).get("play")]
     shown = extras.apply_filters(rows, state_filter, language, brand, q)
     demo_count = sum(1 for row in rows if extras.is_demo(extras.payload_of(row)))
     response = HTMLResponse(render_conversations(
@@ -512,7 +517,7 @@ def load_demo():
     offers besides a takeover, and it only ever writes our own rows. It never
     calls the delivery system, and a second press adds nothing.
     """
-    extras.load_demo(store)
+    extras.load_demo(store, reset=True)
     return RedirectResponse("/conversations?demo=loaded", status_code=303)
 
 
@@ -522,15 +527,32 @@ def load_demo():
 # with a reply box that runs the real state machine. No desk key, because a
 # customer has no key either, and nothing here can reach a shipment.
 
+@app.get("/play")
+def play_start():
+    """A fresh conversation, in the least recently used slot.
+
+    This is the entry point, and it is a redirect so the visitor lands on a
+    stable address they can reload: reloading the conversation does not start
+    another one. Starting here rather than on one of the six fixed demo rows is
+    what makes the page worth opening - those rows have already been through the
+    clock, and a judge pressing play on one lands in a finished conversation.
+    """
+    conv = play_module.allocate(store)
+    return RedirectResponse(f"/play/{conv['conversation_id']}", status_code=303)
+
+
 @app.get("/play/{conversation_id}", response_class=HTMLResponse)
-def play(conversation_id: str):
+def play(conversation_id: str, request: Request):
     if not play_module.playable(conversation_id):
         raise HTTPException(404, "not found")
-    extras.load_demo(store)   # idempotent: six fixed ids, no delivery system
+    if conversation_id in extras.DEMO_IDS:
+        extras.load_demo(store)   # idempotent: six fixed ids, no delivery system
     conv = store.load(conversation_id)
     if conv is None:
         raise HTTPException(404, "not found")
-    return HTMLResponse(play_module.render(conv, conversation_id))
+    visitor = request.client.host if request.client else "unknown"
+    return HTMLResponse(play_module.render(
+        conv, conversation_id, limited=play_module.budget_spent(visitor)))
 
 
 @app.post("/play/{conversation_id}")
@@ -543,6 +565,11 @@ async def play_reply(conversation_id: str, request: Request):
         raise HTTPException(404, "not found")
     if store.load(conversation_id) is None:
         raise HTTPException(404, "not found")
+    visitor = request.client.host if request.client else "unknown"
+    if play_module.rate_limited(visitor):
+        # The hour's budget is spent. Back to the conversation, which says so,
+        # rather than a 429 the visitor cannot read.
+        return RedirectResponse(f"/play/{conversation_id}", status_code=303)
     body = (await request.body()).decode("utf-8", "replace")
     text = parse_qs(body, keep_blank_values=True).get("text", [""])[0]
     play_module.advance(store, conversation_id, text, now())

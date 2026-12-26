@@ -1,49 +1,70 @@
-"""The customer channel: a chat page a judge can open.
+"""The customer channel: a chat page a judge can open and reply in.
 
 The brief's architecture puts a customer channel between the agent and the
 delivery system - "a WhatsApp-style web chat you build" - and until now that
 channel existed only as JSON from the two evaluator endpoints. A judge scoring
 the conversation agent had no page to open.
 
-This is that page, on the synthetic demo conversations. A reply runs the real
-state machine, so the conversation actually moves: the next agent turn appears,
+This is that page. `/play` hands the visitor a fresh conversation: a synthetic
+NDR started through the real ingestion path, so it opens with the real opening
+message and sits in AWAITING_REPLY, waiting for them. Their reply runs the real
+state machine - guards, the model, slot validation, the read-back, the outcome -
 and when the outcome lands the page shows the write that would go to the
 delivery system, labelled simulated.
 
-Three things it cannot do, by construction rather than by intention.
+Four things it cannot do, by construction rather than by intention.
 
 It cannot reach the delivery system. The channel below has no network client at
-all, and its write methods raise, so a future change that starts calling them
+all and its write methods raise, so a future change that starts calling them
 fails loudly instead of quietly writing to a real shipment.
-
-It cannot create conversations. Only the six demo ids are playable, and those are
-fixed rows created by the demo button.
 
 It cannot write to the real ledger. `reserve()` reports "already done", which is
 the path `flow.write` takes to close a conversation without calling the TMS, so a
 demo turn leaves the write table exactly as it was.
+
+It cannot grow without bound. There are PLAY_SLOTS conversations and no more: a
+new visit takes the least recently used one, so the most model calls this page
+can ever cause is slots times TURN_CAP.
+
+It cannot be counted as a result. Every conversation it makes carries `demo` and
+`play`, which keeps it out of the dashboard, the insights, the queue and the
+sweep.
 """
 
 import datetime as dt
 import json
 import os
+import threading
+import time
+from urllib.parse import quote
 
 from . import extras, flow, state, store as store_module, tms as tms_module
 
+# How many conversations the page holds at once. The twenty-fifth visit takes
+# the first one's place rather than adding a row, which is what bounds both the
+# store and the model bill.
+PLAY_SLOTS = int(os.environ.get("PLAY_SLOTS", "24"))
+
+PLAY_PREFIX = "PLAY-"
+
 # A judge can play a conversation until the outcome lands, then a few turns more
 # to see that a finished conversation stays finished. Eight customer turns is
-# generous for that and cheap for us: the page is public and the model is on a
-# free tier until 31 January.
+# generous for that and cheap for us.
 TURN_CAP = 8
 
+# Replies per visitor per hour. The page is public and the model is metered
+# until 31 January, so one visitor with a loop cannot spend the month's quota.
+# Counted per address in this process; the pilot runs one instance.
+REPLIES_PER_HOUR = int(os.environ.get("PLAY_REPLIES_PER_HOUR", "40"))
+
 # The four, one per language the pilot speaks, and the kind of thing a customer
-# sends at the point these demo conversations are at: a read-back waiting for an
-# answer.
+# sends at the point a fresh conversation is at: an opening message asking about
+# the delivery, waiting for an answer.
 SAMPLES = (
-    ("English", "en", "Yes, that works for me"),
-    ("Hinglish", "hinglish", "Haan sahi hai"),
-    ("हिंदी", "hi", "हाँ, ठीक है"),
-    ("தமிழ்", "ta", "ஆம், சரி"),
+    ("English", "en", "Please send it tomorrow evening"),
+    ("Hinglish", "hinglish", "Kal shaam bhej do"),
+    ("हिंदी", "hi", "कल शाम भेज दीजिए"),
+    ("தமிழ்", "ta", "நாளை மாலை அனுப்புங்கள்"),
 )
 
 LANGUAGE_NAMES = {"en": "English", "hinglish": "Hinglish", "hi": "हिंदी", "ta": "தமிழ்"}
@@ -52,8 +73,9 @@ LANGUAGE_NAMES = {"en": "English", "hinglish": "Hinglish", "hi": "हिंद�
 class SimulatedChannel:
     """A delivery system that is not there.
 
-    No HTTP client, no key, no URL. `serviceable` answers yes so an address turn
-    can finish; the write methods raise, because reaching one would mean the demo
+    No HTTP client, no key, no URL. The two reads answer with a plausible
+    in-transit shipment so a conversation can start and an address turn can
+    finish; the write methods raise, because reaching one would mean the demo
     page had found a way to write to a shipment.
     """
 
@@ -95,9 +117,132 @@ class SimulatedStore:
         return store_module.make_key(awb, action, payload), True
 
 
-def playable(conversation_id):
-    return conversation_id in extras.DEMO_IDS
+def _now():
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
+
+def play_id(number):
+    return f"{PLAY_PREFIX}{number:04d}"
+
+
+def is_play(conversation_id):
+    return str(conversation_id).startswith(PLAY_PREFIX)
+
+
+def playable(conversation_id):
+    """The ids this page will open: the play slots, and the six demo rows.
+
+    Anything else is a 404, which is what stops the page from becoming a way to
+    read a real conversation without the desk key.
+    """
+    conversation_id = str(conversation_id)
+    if conversation_id in extras.DEMO_IDS:
+        return True
+    if not is_play(conversation_id):
+        return False
+    number = conversation_id[len(PLAY_PREFIX):]
+    return number.isdigit() and 1 <= int(number) <= PLAY_SLOTS
+
+
+def synthetic_ndr(conversation_id):
+    """The NDR a play conversation starts from. Every field is invented.
+
+    The phone number is in the block that cannot belong to anyone, the shipment
+    id says what it is, and the brand is the one the demo conversations use. The
+    city picks the language the opening message is written in.
+    """
+    tail = str(conversation_id).split("-")[-1]
+    return {
+        "ndr_id": conversation_id,
+        "awb": f"DEMO-AWB-{tail}",
+        "reason_code": "CUSTOMER_NOT_REACHABLE",
+        "brand": "Wakefit",
+        "payment_mode": "COD",
+        "cod_amount": 0,
+        "customer": {"phone": "9100000099", "preferred_language": "hinglish"},
+        "address": {"city": "Delhi"},
+    }
+
+
+def allocate(store, at=None):
+    """A fresh conversation in the least recently used play slot.
+
+    Started through the real ingestion path, so what the visitor gets is what a
+    real customer would get: the opening message, the eligible state, the same
+    record shape. The two rows it can never be are a real one and a counted one,
+    which is why `demo` and `play` are set on it before it is saved.
+    """
+    at = at or _now()
+    rows = {row["conversation_id"]: row
+            for row in store.recent(PLAY_SLOTS + 50)}
+    free, oldest, oldest_at = None, None, None
+    for number in range(1, PLAY_SLOTS + 1):
+        conversation_id = play_id(number)
+        row = rows.get(conversation_id)
+        if row is None:
+            free = conversation_id
+            break
+        stamp = str(row.get("updated_at") or "")
+        if oldest_at is None or stamp < oldest_at:
+            oldest, oldest_at = conversation_id, stamp
+    target = free or oldest
+    if store.load(target) is not None:
+        store.delete(target)
+    conv, _messages = flow.start(synthetic_ndr(target), at, store,
+                                 SimulatedChannel(), dt.date.today())
+    conv["demo"] = True
+    conv["play"] = True
+    store.save(conv, at)
+    return conv
+
+
+# --- the hour's budget ----------------------------------------------------
+# One dict in one process, because the pilot runs one instance. A visitor is an
+# address, and the count resets by itself: entries older than an hour are
+# dropped on the next look, so nothing has to sweep it.
+
+_recent_replies = {}
+_recent_lock = threading.Lock()
+
+
+def rate_limited(visitor, now=None):
+    """True when this visitor has spent the hour's replies. Counts the attempt,
+    including the ones a cap or an ended conversation turns away: a script that
+    posts in a loop is the case this exists for."""
+    if REPLIES_PER_HOUR <= 0:
+        return False
+    now = now or time.time()
+    with _recent_lock:
+        stamps = [stamp for stamp in _recent_replies.get(visitor, [])
+                  if now - stamp < 3600]
+        _recent_replies[visitor] = stamps
+        if len(stamps) >= REPLIES_PER_HOUR:
+            return True
+        stamps.append(now)
+    return False
+
+
+def budget_spent(visitor, now=None):
+    """The read-only half of the check, for the page: has this address used its
+    hour? Asking must not spend one of the replies."""
+    if REPLIES_PER_HOUR <= 0:
+        return False
+    now = now or time.time()
+    with _recent_lock:
+        stamps = [stamp for stamp in _recent_replies.get(visitor, [])
+                  if now - stamp < 3600]
+        _recent_replies[visitor] = stamps
+        return len(stamps) >= REPLIES_PER_HOUR
+
+
+def forget_visitors():
+    """Forget every counter. For tests, and for a deployment that wants the
+    hour to start again."""
+    with _recent_lock:
+        _recent_replies.clear()
+
+
+# --- one turn -------------------------------------------------------------
 
 def customer_turns(conv):
     return len([turn for turn in conv.get("turns") or [] if turn.get("customer")])
@@ -111,12 +256,14 @@ def advance(store, conversation_id, text, at=None):
     text = (text or "").strip()
     if not text or customer_turns(conv) >= TURN_CAP:
         return conv
-    at = at or dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    at = at or _now()
     conv, _ = flow.handle(conv, text, at, SimulatedStore(store),
                           SimulatedChannel(), dt.date.today())
     store.save(conv, at)
     return conv
 
+
+# --- the page -------------------------------------------------------------
 
 def _bubble(text, side, caption=""):
     """One message. The caption is the machine's own account of the turn, small
@@ -143,7 +290,9 @@ def transcript(conv):
                         "agent", note) if replies else "<td></td>")
         right = (_bubble(extras.esc(customer), "customer") if customer
                  else "<td></td>")
-        rows.append(f"<tr>{right}{left}</tr>\n")
+        rows.append(f"<tr>{left}{right}</tr>\n")
+    if not rows:
+        return ('<p class="empty">This conversation has no messages yet.</p>\n')
     return ('<div class="scroll"><table style="table-layout:fixed;width:100%">'
             "<tbody>\n" + "".join(rows) + "</tbody></table></div>\n")
 
@@ -161,7 +310,7 @@ def outcome_block(conv):
         payload = json.dumps(flow.build_payload(conv), ensure_ascii=False,
                              sort_keys=True)
     except (KeyError, TypeError):
-        payload = "(the slots this write needs are not on the demo record)"
+        payload = "(the slots this write needs are not on the record)"
     return (f'<p class="sub">Outcome <b>{extras.esc(outcome)}</b>. The write that '
             f"would go to the delivery system: <code>POST "
             f"/shipments/{extras.esc(conv.get('awb'))}/{extras.esc(action)}</code> "
@@ -169,18 +318,40 @@ def outcome_block(conv):
             "left this page, and this conversation is synthetic.</p>\n")
 
 
-def reply_forms(conv, conversation_id):
+def desk_block(conv, conversation_id):
+    """The ops action, on a synthetic conversation only.
+
+    A judge scoring the console should be able to press it and watch the machine
+    go quiet. Real conversations keep needing the desk key, which this form never
+    carries: the route decides.
+    """
+    held = extras.held_by(conv)
+    if held:
+        return (f'<p class="sub">A person holds this conversation: <b>'
+                f"{extras.esc(held)}</b>. The machine stays quiet from here.</p>\n")
+    if conv.get("state") in state.FINAL:
+        return ""
+    target = quote(str(conversation_id), safe="")
+    return (f'<form method="post" action="/conversations/{target}/takeover" '
+            'style="display:inline"><button>Take it over as the desk</button>'
+            "</form>\n")
+
+
+def reply_forms(conv, conversation_id, limited=False):
     if customer_turns(conv) >= TURN_CAP:
-        return (f'<p class="empty">This demo conversation has reached its cap of '
-                f"{TURN_CAP} customer turns, so it stops here: the cap is what keeps "
-                "a public page from running up a model bill. The demo button does "
-                "not reset a conversation that already exists - open another one "
-                "below.</p>\n")
+        return (f'<p class="empty">This conversation has reached its cap of '
+                f"{TURN_CAP} customer turns, so it stops here: the cap is what "
+                "keeps a public page from running up a model bill. Start a fresh "
+                "conversation below.</p>\n")
     if conv.get("state") in state.FINAL or conv.get("state") == state.HUMAN_TAKEOVER:
         note = ("This conversation has ended, so the machine stays quiet."
                 if conv.get("state") in state.FINAL
                 else "A person holds this conversation, so the machine stays quiet.")
-        return f'<p class="sub">{note} Open another one below.</p>\n'
+        return (f'<p class="sub">{note} Start a fresh conversation below.</p>\n')
+    if limited:
+        return ('<p class="empty">That is this hour\'s replies used from this '
+                "address. The budget is what keeps a public page from spending "
+                "the model quota; it resets by itself.</p>\n")
 
     samples = " &middot; ".join(
         f'<form method="post" action="/play/{extras.esc(conversation_id)}" '
@@ -195,30 +366,26 @@ def reply_forms(conv, conversation_id):
             "</p>\n")
 
 
-def other_demos(conversation_id):
-    links = " &middot; ".join(
+def other_links(conversation_id):
+    demos = " &middot; ".join(
         f'<a href="/play/{extras.esc(other)}">{extras.esc(other)}</a>'
         for other in extras.DEMO_IDS if other != conversation_id)
-    return f'<p class="sub">Other demo conversations: {links}</p>\n'
+    return ('<p class="sub"><a href="/play">Start a fresh conversation</a> '
+            f"&middot; the six fixed demo conversations: {demos}</p>\n")
 
 
 def model_note():
-    """Said only when there is no model: a typed reply then goes to a person.
-
-    The sample replies do not need one - they answer a read-back, which the
-    state machine reads itself - so the page stays playable either way, and a
-    judge is told which of the two they are looking at instead of finding out
-    from a hand-off.
-    """
+    """Said only when there is no model: a typed reply then goes to a person."""
     if os.environ.get("LLM_API_KEY"):
         return ""
-    return ("<p class=\"sub\"><b>No model is configured in this deployment.</b> A "
-            "typed reply is read by the keyword fallback and will usually go to a "
-            "person; the four sample replies answer the read-back, which the code "
-            "reads without a model.</p>\n")
+    return ('<p class="sub"><b>No model is configured in this deployment.</b> '
+            "Every reply here is read by the keyword fallback, so most of them "
+            "will go to a person. The guards still run without a model, because "
+            "they run before it: send <b>STOP</b>, or ask for a discount, and you "
+            "are watching the code rather than a language model.</p>\n")
 
 
-def render(conv, conversation_id):
+def render(conv, conversation_id, limited=False):
     body = [
         "<h1>Play the customer</h1>\n",
         '<p class="sub">This is the customer channel: the chat a customer would '
@@ -227,14 +394,16 @@ def render(conv, conversation_id):
         "nothing here can reach the delivery system. The small grey line under "
         "each agent turn is what the code did with the message before it.</p>\n",
         f'<p class="sub">{extras.esc(conv.get("brand") or "-")} &middot; '
+        f'shipment {extras.esc(conv.get("awb") or "-")} &middot; '
         f'reason {extras.esc(conv.get("reason_code") or "-")} &middot; '
         f'language {extras.esc(LANGUAGE_NAMES.get(conv.get("language"), conv.get("language") or "-"))} '
         f'&middot; state {extras.esc(conv.get("state"))}</p>\n',
         model_note(),
         transcript(conv),
         outcome_block(conv),
-        reply_forms(conv, conversation_id),
-        other_demos(conversation_id),
+        desk_block(conv, conversation_id),
+        reply_forms(conv, conversation_id, limited=limited),
+        other_links(conversation_id),
     ]
     return extras.page("NDR rescue: play the customer",
                        f"/play/{conversation_id}", "".join(body))

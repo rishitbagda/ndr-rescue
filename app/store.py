@@ -98,6 +98,14 @@ class Store:
         ).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def delete(self, conversation_id):
+        """Remove one conversation. Used by the demo page, which reuses a fixed
+        set of slots: a slot is cleared before a fresh conversation takes it, so
+        the page cannot grow a row for every visitor."""
+        self.conn.execute("DELETE FROM conversations WHERE conversation_id=?",
+                          (conversation_id,))
+        self.conn.commit()
+
     def recent(self, limit=200):
         """The newest conversations first, for the read-only page.
 
