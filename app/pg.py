@@ -164,6 +164,13 @@ class PgStore:
              conv["outcome"], json.dumps(conv), at),
         )
 
+    def delete(self, conversation_id):
+        """Remove one conversation. The demo page reuses a fixed set of slots, so
+        it clears a slot before a fresh conversation takes it, and the demo
+        button resets the six fixed rows the same way."""
+        self._run("DELETE FROM conversations WHERE conversation_id=%s",
+                  (conversation_id,))
+
     def load(self, conversation_id):
         row = self._run(
             "SELECT payload FROM conversations WHERE conversation_id=%s",
