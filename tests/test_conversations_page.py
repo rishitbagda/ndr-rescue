@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import state
+from app import extras, state
 
 
 def saved(st, conversation_id, awb, at, message, brand="Wakefit", outcome=None):
@@ -20,15 +20,30 @@ def saved(st, conversation_id, awb, at, message, brand="Wakefit", outcome=None):
     st.save(conv, at)
 
 
+# A letter-bearing AWB, because a digit-only one passes the phone mask by
+# accident: that is how a full shipment id survived on this page twice.
+AWB = "DLV583F100003"
+
+
 def test_the_page_renders_what_is_in_the_store(client):
     api, st = client
-    saved(st, "NDR1", "AWB1", "2026-12-23T19:00:00", "Kal aa sakte hain?")
+    saved(st, "NDR1", AWB, "2026-12-23T19:00:00", "Kal aa sakte hain?")
     response = api.get("/conversations")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
     body = response.text
-    for value in ("NDR1", "AWB1", "Wakefit", "INGESTED", "Kal aa sakte hain?"):
+    for value in ("NDR1", "Wakefit", "INGESTED", "Kal aa sakte hain?"):
         assert value in body
+    assert AWB not in body, "the list does not print a full shipment id"
+    assert extras.mask_id(AWB) in body, "it prints the last four characters"
+
+
+def test_the_desk_key_shows_the_real_awb_on_the_list(client, monkeypatch):
+    api, st = client
+    monkeypatch.setenv("DESK_KEY", "desk-key-for-the-test")
+    saved(st, "NDR1", AWB, "2026-12-23T19:00:00", "Kal aa sakte hain?")
+    body = api.get("/conversations", params={"key": "desk-key-for-the-test"}).text
+    assert AWB in body
 
 
 def test_a_message_with_html_in_it_is_shown_not_run(client):

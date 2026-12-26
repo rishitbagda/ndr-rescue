@@ -260,7 +260,8 @@ stayed hidden for an afternoon.
 **How each was checked.** Eight new tests, and every one was verified by
 removing the protection and watching it fail: the retry statuses, the fallback
 loop, the turn's note, the red block on the page, and the one-minute probe cache
-each fail their tests when taken away. The full suite is 298 passed, 12 skipped;
+each fail their tests when taken away. The full suite was 298 passed, 12 skipped
+that night and is 359 now;
 `eval/run.py --extractor rules` is unchanged at 267/300, which is what it should
 be, because none of this touches the reader's accuracy, only what happens when
 the reader is not there.

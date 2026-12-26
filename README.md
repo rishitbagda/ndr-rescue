@@ -128,9 +128,9 @@ conversation and nothing else, and the demo button described below:
     GET /export.csv      the same list as CSV, streamed, allowlisted columns
 
 The one other thing that writes is the demo button on `/conversations`. The
-deployed store is empty on purpose, so a judge who opens the console before the
-evaluator has run would otherwise be looking at nothing; one click adds six
-synthetic conversations, one per state worth looking at. They are marked `demo`
+deployed store starts empty and fills as conversations arrive, so a judge who
+opens the console before anything has run would be looking at nothing; one click
+adds six synthetic conversations, one per state worth looking at. They are marked `demo`
 in their own payload and tagged on the list, the queue leaves them out because a
 demo is not work for the desk, and the dashboard leaves them out of all four
 numbers and says how many it dropped, because a demo counted as a result is the

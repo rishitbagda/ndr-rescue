@@ -456,7 +456,7 @@ def render_conversations(rows, desk=False, total=None, state_filter="",
                 + extras.conversation_link(row.get("conversation_id"), desk)
                 + (' <span class="outcome">demo</span>' if extras.is_demo(conv) else "")
                 + "</td>"
-                f'<td class="id">{extras.shown(row.get("awb"), desk)}</td>'
+                f'<td class="id">{extras.shown(row.get("awb"), desk) if desk else extras.mask_id(row.get("awb"))}</td>'
                 f'<td>{extras.shown(conv.get("brand") or "-", desk)}</td>'
                 f'<td>{extras.shown(row.get("state"), desk)}'
                 + (f' <span class="outcome">{extras.esc(outcome)}</span>'
