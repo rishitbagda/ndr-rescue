@@ -117,6 +117,8 @@ conversation and nothing else, and the demo button described below:
     GET /conversations   every conversation in the store, newest first, filtered
                          by ?state= ?language= ?brand= ?q= (AWB or id)
     GET /conversations/{id}  one conversation, turn by turn, with its writes
+    GET /play            the customer channel: a fresh synthetic conversation,
+                         with a reply box that runs the real state machine
     GET /dashboard       the client's four numbers, and the ones we cannot compute
     GET /eval            the last harness run, from the committed report
     GET /writes          every attempted write, its key, and the answer
@@ -130,14 +132,48 @@ conversation and nothing else, and the demo button described below:
 The one other thing that writes is the demo button on `/conversations`. The
 deployed store starts empty and fills as conversations arrive, so a judge who
 opens the console before anything has run would be looking at nothing; one click
-adds six synthetic conversations, one per state worth looking at. They are marked `demo`
-in their own payload and tagged on the list, the queue leaves them out because a
-demo is not work for the desk, and the dashboard leaves them out of all four
-numbers and says how many it dropped, because a demo counted as a result is the
-one thing these pages must never do. The button cannot construct a TMS client,
-so it cannot reach the delivery system and reserves no idempotency key, and
-pressing it twice adds nothing: each row has a fixed id and is only written when
-that id is missing.
+writes six synthetic conversations, one per state worth looking at, and pressing
+it again puts them back to their starting point - a demo that has been played or
+swept is no longer the tour it was meant to be. They are marked `demo` in their
+own payload and tagged on the list, the queue leaves them out because a demo is
+not work for the desk, and the dashboard leaves them out of all four numbers and
+says how many it dropped, because a demo counted as a result is the one thing
+these pages must never do. The button cannot construct a TMS client, so it
+cannot reach the delivery system and reserves no idempotency key.
+
+## Playing the customer
+
+The brief puts a customer channel between the agent and the delivery system, and
+`/play` is it: open the link, and you are handed a fresh synthetic conversation -
+a real opening message, in AWAITING_REPLY, waiting for you. Type as the customer
+and the real state machine answers: the guards, the model, the slot checks, the
+read-back, and the outcome. When the outcome lands the page shows the write that
+would go to the delivery system, marked **simulated**.
+
+Three limits, so that a public page cannot become a bill or a way to write
+anything: twenty-four conversations at most, reused least-recently-first; eight
+customer turns in a conversation; and forty replies an hour per visitor. The page
+takes no desk key, because a customer has none either, and every conversation it
+makes carries `demo` and `play`, so the dashboard, the insights, the queue and
+the reminder sweep all leave it alone - a synthetic conversation a visitor replied
+to is still not a result.
+
+The four sample replies name a day the delivery system will actually attempt:
+today while the evening is still ahead and today is not a Sunday, otherwise the
+next day that is not a Sunday. Sunday is the one day the client will not attempt,
+so a fixed "tomorrow" would send a Saturday visitor into a re-ask loop on a day
+the machine is right to refuse.
+
+**What this proves, and what it does not.** The demo proves the conversation
+agent end to end on synthetic data: reading, guards, validation, the read-back,
+the outcome, and the shape of the write it would make. It cannot prove a real
+write, because it has no delivery-system client to write with. A real write is
+what the two evaluator endpoints do, with the evaluator's own sandbox key:
+`POST /api/eval/conversations` then `POST /api/eval/conversations/{id}/messages`
+reach the real code path and, when the outcome allows it, the real sandbox
+tenant - the write is reserved, sent and reconciled, and the response comes back
+with it. The demo and the evaluator share every line of that path except the
+client at the end of it.
 
 And the one route that changes a conversation, which needs the desk key:
 
