@@ -1458,14 +1458,28 @@ def writes(key: str = "", desk: str = Cookie(default="")):
 # exactly one of those.
 
 def queue_reason(conv, write_statuses):
-    """Why this conversation is on the list, in the machine's own words."""
+    """Why this conversation is on the list, in the machine's own words.
+
+    Four different things put a row here, and each says which one it was. It used
+    to say "a message arrived after the booking" for everything that carried
+    `needs_person`, which is two unrelated events wearing one sentence: the flag
+    is set by a customer writing after the booking, and by a reminder that went
+    unanswered. Fifteen of the nineteen rows on the deployed queue were the
+    second, described as if the customer had written in.
+    """
     if "unknown" in write_statuses:
         return "a write to the delivery system did not confirm, so nobody knows if it landed"
-    if conv.get("needs_person"):
-        return "a message arrived after the booking, so a person has to look at it"
+    turns = conv.get("turns") or []
+    note = str((turns[-1] if turns else {}).get("note") or "")
+    if conv.get("state") == state.NO_REPLY or note.startswith("no reply"):
+        return "the reminder went unanswered, so the desk has it"
+    if "arrived after the booking" in note:
+        return "the customer wrote after the booking, so a person has to look at it"
     for entry in reversed(conv.get("timeline") or []):
         if entry.get("event") == "handoff" and entry.get("why"):
             return entry["why"]
+    if conv.get("needs_person"):
+        return "flagged for a person"
     return "handed to a person"
 
 
