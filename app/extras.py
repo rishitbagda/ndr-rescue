@@ -102,6 +102,7 @@ def nav(here):
              ("Eval", "/eval"), ("Writes", "/writes"), ("Queue", "/queue"),
              ("Insights", "/insights"), ("Suppressions", "/suppressions"),
              ("Guards", "/guards"), ("Templates", "/templates"),
+             ("Play the customer", "/play/" + PLAY_DEFAULT),
              ("Export CSV", "/export.csv"))
     links = [f'<span class="here">{label}</span>' if path == here
              else f'<a href="{path}">{label}</a>' for label, path in items]
@@ -293,8 +294,8 @@ def render_root(numbers, pilot_live, pilot_rules, heldout_live, heldout_rules,
         f'{TARGET_COST}</td><td class="decision">{cost.range_text()} '
         '<span class="outcome">modelled</span></td></tr>\n',
         "</tbody>\n</table>\n</div>\n",
-        '<p class="sub">The two we cannot compute say so, and the dashboard shows '
-        "the arithmetic beside each one.</p>\n",
+        '<p class="sub">The one we cannot compute says so, and the dashboard shows '
+        "the arithmetic behind the modelled cost beside it.</p>\n",
         "<h2>Where to look</h2>\n",
         '<div class="scroll">\n<table>\n<tbody>\n',
         '<tr><td class="id" style="width:320px"><a href="/conversations">'
@@ -306,6 +307,9 @@ def render_root(numbers, pilot_live, pilot_rules, heldout_live, heldout_rules,
         '<tr><td class="id" style="width:320px"><a href="/queue">Queue</a></td>'
         "<td>What needs a person, oldest first, with the machine's own reason. "
         "The desk can take one over here.</td></tr>\n",
+        '<tr><td class="id" style="width:320px">' + play_link() + "</td>"
+        "<td>The customer channel: one synthetic conversation as a chat, with a "
+        "reply box that runs the real state machine.</td></tr>\n",
         '<tr><td class="id" style="width:320px"><a href="/guards">Guards</a></td>'
         "<td>The nasty cases - a Sunday, a truncated pincode, a discount ask - "
         "run against the real code.</td></tr>\n",
@@ -789,11 +793,20 @@ def demo_conversations(now=None):
     """
     base = now or dt.datetime.now()
 
+    # The read-back names a date, so the record has to carry the same one or
+    # confirming it would confirm something else. It is tomorrow rather than a
+    # fixed day, which went stale the day after it was written.
+    slot_date = (base + dt.timedelta(days=1)).date().isoformat()
+
+    def day(language):
+        return reply.human_date(slot_date, language)
+
     def at(minutes):
         return (base - dt.timedelta(minutes=minutes)).isoformat(timespec="seconds")
 
     def make(number, brand, city, language, reason, state_name, outcome,
-             messages, turns, payment_mode="COD", held=""):
+             messages, turns, payment_mode="COD", held="", confirm=None,
+             confirm_slot="afternoon", slot_recorded=False):
         conversation_id = DEMO_IDS[number - 1]
         conv = state.new(conversation_id, f"DEMO-AWB-{number:04d}", conversation_id,
                          reason, language, city=city,
@@ -806,35 +819,55 @@ def demo_conversations(now=None):
         conv["demo"] = True
         if held:
             conv["taken_over_by"] = held
+        if confirm or slot_recorded:
+            # The slot the customer was read back, so the write a finished demo
+            # shows carries the date its own transcript names.
+            conv["slots"] = {"date": slot_date, "slot": confirm_slot}
+        if confirm:
+            # The last turn asked the customer to read a date back, so the
+            # conversation is waiting on a yes or a no. Saying so is what makes
+            # a reply land on the read-back instead of being read afresh: the
+            # state machine asks `awaiting_confirm` before it calls the model,
+            # so the demo confirms without one.
+            conv["awaiting_confirm"] = True
+            conv["intent"] = confirm
         return conv
 
     first = at(6)
     return [
+        # A conversation that wrote and reconciled rests at its outcome, which
+        # is where the state machine leaves it: DEMO-0001 is the finished one.
         make(1, "Wakefit", "Mumbai", "hinglish", "CUSTOMER_NOT_REACHABLE",
-             state.WRITE_RECONCILED, state.REATTEMPT,
-             ["Ho gaya. Aapki delivery 25 December, shaam ke liye book hai."],
+             state.REATTEMPT, state.REATTEMPT,
+             [f"Ho gaya. Aapki delivery {day('hinglish')}, shaam ke liye book "
+              "hai."],
              [_demo_turn(first, "kal shaam bhej do",
-                         ["Confirm kar raha hoon: 25 December, shaam. Sahi hai?"],
+                         [f"Confirm kar raha hoon: {day('hinglish')}, shaam. "
+                          "Sahi hai?"],
                          "asked for a read-back", state.CLASSIFY, state.CONFIRM,
                          "reattempt"),
               _demo_turn(first, "haan sahi hai",
-                         ["Ho gaya. Aapki delivery 25 December, shaam ke liye "
-                          "book hai."], "confirmed the read-back", state.CONFIRM,
-                         state.WRITE_RECONCILED, "reattempt")]),
+                         [f"Ho gaya. Aapki delivery {day('hinglish')}, shaam ke "
+                          "liye book hai."], "confirmed the read-back",
+                         state.CONFIRM,
+                         state.WRITE_RECONCILED, "reattempt")],
+             confirm_slot="evening", slot_recorded=True),
         make(2, "Wakefit", "Delhi", "hinglish", "CUSTOMER_NOT_REACHABLE",
              state.AWAITING_REPLY, None,
              ["Kal aa jao, main ghar par hoon. 3 baje ke baad."],
              [_demo_turn(at(14), "kal aa jao, 3 baje ke baad",
-                         ["Confirm kar raha hoon: 25 December, afternoon. "
-                          "Sahi hai?"], "asked for a read-back",
-                         state.CLASSIFY, state.CONFIRM, "reattempt")]),
+                         [f"Confirm kar raha hoon: {day('hinglish')}, "
+                          "afternoon. Sahi hai?"], "asked for a read-back",
+                         state.CLASSIFY, state.CONFIRM, "reattempt")],
+             confirm="reattempt"),
         make(3, "Plum", "Chennai", "ta", "CUSTOMER_NOT_REACHABLE",
              state.AWAITING_REPLY, None,
              ["நாளை மாலை அனுப்புங்கள்."],
              [_demo_turn(at(21), "நாளை மாலை அனுப்புங்கள்",
-                         ["உறுதி செய்கிறேன்: 25 December, மாலை. சரியா?"],
+                         [f"உறுதி செய்கிறேன்: {day('ta')}, மாலை. சரியா?"],
                          "asked for a read-back", state.CLASSIFY, state.CONFIRM,
-                         "reattempt")]),
+                         "reattempt")],
+             confirm="reattempt", confirm_slot="evening"),
         make(4, "The Pant Project", "Pune", "hinglish", "COD_NOT_READY",
              state.NO_PROMISE, state.NO_PROMISE,
              ["Discount ya refund nahi de sakte. Reattempt ya return, jo aap "
@@ -882,7 +915,21 @@ def demo_button():
     return ('<form method="post" action="/conversations/demo" class="filters">'
             "<button>Load the demo conversations</button>"
             '<span class="sub">six synthetic conversations, nothing written to '
-            "the delivery system</span></form>\n")
+            "the delivery system</span></form>\n"
+            '<p class="sub">' + play_link() + " &middot; the customer's side of "
+            "one of them, as a chat you can reply in.</p>\n")
+
+
+# The customer channel. One demo conversation is the entry point because it is
+# the one waiting on a read-back: one click on any sample reply shows the whole
+# story, including the write the conversation would make.
+PLAY_DEFAULT = "DEMO-0002"
+
+
+def play_link(conversation_id=None, label="Play the customer"):
+    """A link to the chat page, not a button: it is a GET, and it writes nothing."""
+    target = conversation_id or PLAY_DEFAULT
+    return f'<a href="/play/{esc(target)}">{esc(label)}</a>'
 
 
 def demo_note(count, just_loaded=False):

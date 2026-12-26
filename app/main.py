@@ -16,13 +16,15 @@ import json
 import os
 import threading
 import time
+from urllib.parse import parse_qs
 
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import extras, flow, policy, state, store as store_module, sweep as sweep_module, tms as tms_module
+from . import (extras, flow, play as play_module, policy, state,
+               store as store_module, sweep as sweep_module, tms as tms_module)
 
 # Before anything below reads os.environ: the README tells you to copy
 # .env.example to .env and fill it in, so .env has to actually be read. Nothing
@@ -512,6 +514,39 @@ def load_demo():
     """
     extras.load_demo(store)
     return RedirectResponse("/conversations?demo=loaded", status_code=303)
+
+
+# --- the customer channel ------------------------------------------------
+# The brief's architecture has a customer channel between the agent and the
+# delivery system. This is it: a chat page on the synthetic demo conversations,
+# with a reply box that runs the real state machine. No desk key, because a
+# customer has no key either, and nothing here can reach a shipment.
+
+@app.get("/play/{conversation_id}", response_class=HTMLResponse)
+def play(conversation_id: str):
+    if not play_module.playable(conversation_id):
+        raise HTTPException(404, "not found")
+    extras.load_demo(store)   # idempotent: six fixed ids, no delivery system
+    conv = store.load(conversation_id)
+    if conv is None:
+        raise HTTPException(404, "not found")
+    return HTMLResponse(play_module.render(conv, conversation_id))
+
+
+@app.post("/play/{conversation_id}")
+async def play_reply(conversation_id: str, request: Request):
+    """One customer turn. POST, then redirect, so a refresh cannot send twice.
+
+    The body is read and parsed here rather than through a form dependency, so
+    the app needs nothing new installed for this page."""
+    if not play_module.playable(conversation_id):
+        raise HTTPException(404, "not found")
+    if store.load(conversation_id) is None:
+        raise HTTPException(404, "not found")
+    body = (await request.body()).decode("utf-8", "replace")
+    text = parse_qs(body, keep_blank_values=True).get("text", [""])[0]
+    play_module.advance(store, conversation_id, text, now())
+    return RedirectResponse(f"/play/{conversation_id}", status_code=303)
 
 
 # --- optional: the webhook the TMS can push to ----------------------------
