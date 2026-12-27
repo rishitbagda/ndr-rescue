@@ -81,7 +81,7 @@ takeover and the metrics.
 | A write accepted, reply lost | an unknown booking | Never retried; recorded unknown, handed to a person, key kept. |
 | The model misreads | a wasted turn, or a handoff | One clarifying question, then a person; a model-read opt-out never writes. |
 | PII in an AI log, or a STOP we miss | legal exposure | Masked before any text leaves; the STOP guard runs first, and the list is checked. |
-| A thin demo | a judge sees nothing | Not seeded; the evidence is the two evaluation sets. |
+| A thin demo | a judge sees nothing | One click writes six synthetic demo conversations, and `/play` starts a fresh synthetic conversation a judge can reply in end to end; nothing on that path can write to the delivery system. The numbers are the two evaluation sets. |
 
 ## Where this leaves the pilot
 
