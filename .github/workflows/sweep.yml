@@ -10,6 +10,14 @@
 # link is not a seventeen-second cold start and a bare 503. That is the second
 # reason this exists, and it is worth as much as the first.
 #
+# This is the backup clock, not the primary one. The instance is kept warm only
+# during the day, by an external pinger that runs 08:00-22:00 IST to stay inside
+# the free instance hours, so overnight it sleeps and a scheduled call would only
+# wake it to be told 503. The cron below therefore covers the warm window and
+# nothing else: 03:00-16:55 UTC is 08:30-22:25 IST. The step itself also
+# tolerates a cold start now, because the window edges are not exact and the
+# first call after a deploy can land on a sleeping instance.
+#
 # The desk key below is the one already published in the README. It is inline on
 # purpose: a repo secret that is not set makes a workflow that silently does
 # nothing, which is worse than a key that cannot do harm. /cron/sweep can only
@@ -20,7 +28,7 @@ name: sweep
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/5 3-16 * * *"
   workflow_dispatch:
 
 # A slow run must not cancel the next one, and this job must not hold up
@@ -32,7 +40,9 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    # The sweep step can take two and a half minutes of attempts before it gives
+    # up, so the job's own ceiling has to sit above that or it kills the retries.
+    timeout-minutes: 6
     steps:
       - name: Call the live link's sweep
         env:
@@ -43,11 +53,15 @@ jobs:
           url="$SWEEP_URL?key=$DESK_KEY"
           code=""
           payload=""
-          # Two attempts, twenty-five seconds each: a sleeping instance takes
-          # about seventeen seconds to answer, and the second attempt lands on a
-          # warm one.
-          for attempt in 1 2; do
-            body=$(curl -sS -X POST --max-time 25 -w '\n%{http_code}' "$url" 2>&1 || true)
+          # Five attempts, thirty seconds each, twenty seconds between them. A
+          # sleeping Render service answers a fetcher with a fast 503 rather than
+          # holding the connection, so that 503 is the service saying "wake me"
+          # rather than a failure, and the loop must keep going through it. A
+          # cold start that is going to work answers in about twenty seconds; the
+          # first attempt after a deploy can land on a sleeping instance, which is
+          # what made the run on 27 December fail.
+          for attempt in 1 2 3 4 5; do
+            body=$(curl -sS -X POST --max-time 30 -w '\n%{http_code}' "$url" 2>&1 || true)
             code=$(printf '%s\n' "$body" | tail -n 1)
             payload=$(printf '%s\n' "$body" | sed '$d')
             if [ "$code" = "200" ]; then
@@ -55,7 +69,7 @@ jobs:
             fi
             echo "attempt $attempt: HTTP $code from $SWEEP_URL"
             echo "$payload"
-            [ "$attempt" = "1" ] && sleep 5
+            [ "$attempt" = "5" ] || sleep 20
           done
 
           if [ "$code" != "200" ]; then
